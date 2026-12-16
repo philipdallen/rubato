@@ -253,7 +253,12 @@ def test_invalid_directive_is_rejected_client_side(runner_server, session):
     page.fill("#directive-input", "   ")
     page.click("#render-btn")
     assert "enter a directive first" in page.locator("#coach-status").inner_text()
-    assert not posts, f"an empty comment still called the runner: {posts}"
+
+    page.fill("#directive-input", "wobble: sideways")
+    page.click("#render-btn")
+    status = page.locator("#coach-status").inner_text()
+    assert "wobble" in status and "not one of the five verbs" in status, status
+    assert not posts, f"an invalid comment still called the runner: {posts}"
     assert not errors, errors
     page.close()
 

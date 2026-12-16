@@ -123,7 +123,7 @@ speaking, hear the difference, then approve it or keep coaching.</p>
 <div class="split">
   <section class="card" id="score-card">
     <h3>Score</h3>
-    <figure id="score-figure" tabindex="0"
+    <figure id="score-figure" tabindex="0" aria-label="Score of the selected work"
       data-tip="Score: the selected work as fixed text — its piano roll, parts and note count. Read-only: the score never changes, only the performance you coach.">
       <img id="score-image" alt="" hidden>
       <div id="score-fallback" class="score-fallback" hidden></div>
@@ -170,13 +170,13 @@ speaking, hear the difference, then approve it or keep coaching.</p>
     <div id="coach-preview"></div>
     <div class="players" id="players" hidden>
       <div class="player">
-        <label for="base-audio">Base — the seed as it stands</label>
-        <audio id="base-audio" controls preload="none"
+        <label id="base-audio-label" for="base-audio">Base — the seed as it stands</label>
+        <audio id="base-audio" controls preload="none" aria-labelledby="base-audio-label"
           data-tip="Base player: the selected seed with no comment applied. Rendering it writes only a temporary WAV."></audio>
       </div>
       <div class="player">
-        <label for="coach-audio">Coached — your comment applied</label>
-        <audio id="coach-audio" controls preload="none"
+        <label id="coach-audio-label" for="coach-audio">Coached — your comment applied</label>
+        <audio id="coach-audio" controls preload="none" aria-labelledby="coach-audio-label"
           data-tip="Coached player: the seed with your comment compiled in. Rendering it writes only a temporary WAV."></audio>
       </div>
     </div>
@@ -202,7 +202,7 @@ speaking, hear the difference, then approve it or keep coaching.</p>
   </section>
   <section class="card">
     <h3>Session log</h3>
-    <div id="session-log"><p class="note">no rounds this session — render a comment to start one.</p></div>
+    <div id="session-log" role="list" aria-label="session rounds"><p class="note">no rounds this session — render a comment to start one.</p></div>
     <div class="coach-actions">
       <button id="export-btn"
         data-tip="Export session JSON: downloads every round this session — comment, what changed, approved or not — as a JSON file. Writes nothing to the repo.">Export session JSON</button>
@@ -323,6 +323,17 @@ function workKeyOf(file) {
 }
 function workLabel(w) { return `${workKeyOf(w.file)} — ${w.title}`; }
 function currentSeedPath() { return state.seed ? `seeds/${state.seed.file}` : null; }
+const VERBS = ['rebalance', 'phrase', 'tempo_arch', 'rubato', 'hold'];
+
+// A comment that cannot compile is rejected here, before any runner call.
+function commentProblem(text) {
+  if (!text) return 'enter a directive first.';
+  const first = text.split(':')[0].trim().split(/\s+/)[0].toLowerCase();
+  if (!VERBS.includes(first)) {
+    return `“${first}” is not one of the five verbs (${VERBS.join(', ')}) — nothing was sent.`;
+  }
+  return null;
+}
 function currentEra() { return $('era-select').value; }
 function currentTier() { return $('listen-tier').value; }
 
@@ -596,7 +607,7 @@ function renderSession() {
       ? `Approved — written to the repository${r.revisionPath ? ' as ' + r.revisionPath : ''}.`
       : 'Not approved — nothing written.'} ${r.summary || ''}`;
     return `
-    <div class="sess-row" tabindex="0" data-tip="${escAttr(tip)}">
+    <div class="sess-row" tabindex="0" role="listitem" aria-label="${escAttr(tip)}" data-tip="${escAttr(tip)}">
       <span class="tag ${r.approved ? 'ok' : ''}">${esc(tag)}</span>
       <span class="sess-text">${esc(r.directive)}</span>
       <span class="sess-meta">${esc(r.summary || '')}</span>
@@ -624,7 +635,8 @@ async function renderStudy() {
 
 async function dryRun() {
   const text = $('directive-input').value.trim();
-  if (!text) { setStatus('enter a directive first.'); return; }
+  const problem = commentProblem(text);
+  if (problem) { setStatus(problem, problem === 'enter a directive first.' ? undefined : 'warn'); return; }
   if (!currentSeedPath()) { setStatus('pick a seeded work first.'); return; }
   setStatus('dry-running…');
   const diff = await runJSON('muse_rehearse.dry-run', [currentSeedPath(), text, '--era', currentEra()]);
@@ -637,7 +649,8 @@ async function dryRun() {
 
 async function scoreOnly() {
   const text = $('directive-input').value.trim();
-  if (!text) { setStatus('enter a directive first.'); return; }
+  const problem = commentProblem(text);
+  if (problem) { setStatus(problem, problem === 'enter a directive first.' ? undefined : 'warn'); return; }
   if (!currentSeedPath()) { setStatus('pick a seeded work first.'); return; }
   setStatus('scoring…');
   const score = await runJSON('muse_rehearse.score-dry-run', [currentSeedPath(), text, '--era', currentEra()]);
@@ -658,7 +671,8 @@ async function scoreOnly() {
 
 async function listenOnly() {
   const text = $('directive-input').value.trim();
-  if (!text) { setStatus('enter a directive first.'); return; }
+  const problem = commentProblem(text);
+  if (problem) { setStatus(problem, problem === 'enter a directive first.' ? undefined : 'warn'); return; }
   if (!currentSeedPath()) { setStatus('pick a seeded work first.'); return; }
   const tier = currentTier();
   setStatus('rendering your comment…');
@@ -689,7 +703,8 @@ async function playBase() {
 
 async function renderRound() {
   const text = $('directive-input').value.trim();
-  if (!text) { setStatus('enter a directive first.'); return; }
+  const problem = commentProblem(text);
+  if (problem) { setStatus(problem, problem === 'enter a directive first.' ? undefined : 'warn'); return; }
   if (!currentSeedPath()) { setStatus('pick a seeded work first.'); return; }
   const tier = currentTier();
   const seedPath = currentSeedPath();

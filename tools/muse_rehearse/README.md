@@ -30,14 +30,14 @@ python3 tools/muse_rehearse/cli.py commit <seed.yaml> <slug> "<directive>"
 - `render-base` renders the selected seed **as it stands**, with no
   directive compiled — the playback a candidate is heard against. It
   writes only the content-addressed WAV (`base-<tag>.wav`, same
-  gitignored `docs/workbench/data/renders/` directory, same tier flags
-  as `render-dry-run`) and prints the tier, library, duration, note
-  count and sha256. Registered with the workbench runner as
+  gitignored renders directory under `docs/workbench/data/`, same tier
+  flags as `render-dry-run`) and prints the tier, library, duration,
+  note count and sha256. Registered with the workbench runner as
   `muse_rehearse.render-base`. The `base-`/`candidate-` filename prefix
   keeps the two files distinct even when their bytes match.
 - `render-dry-run` compiles the candidate and renders what it sounds
-  like, writing only the content-addressed WAV under
-  `docs/workbench/data/renders/` (gitignored, reproducible on demand).
+  like, writing only the content-addressed WAV into the same gitignored
+  renders directory (created on first render, reproducible on demand).
   `--tier sine` (default) is the sub-second stand-in ear;
   `--tier samples` renders through the VSCO 2 CE pools (the CDN's
   highest-quality library; needs `--sample-root` or `RUBATO_SAMPLE_ROOT`,

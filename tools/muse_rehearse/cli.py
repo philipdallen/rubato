@@ -6,6 +6,8 @@
 dry-run prints the param diff the commit would make (writes nothing).
 score-dry-run compiles the candidate in memory and probes it against the
 base seed — the score the dry run cannot show — and also writes nothing.
+render-base renders the selected seed as it stands: the playback a
+candidate is heard against.
 render-dry-run compiles the candidate and renders what it sounds like
 through the deterministic stand-in; writes only the content-addressed
 WAV under docs/workbench/data/renders/.
@@ -44,6 +46,43 @@ def _load(seed_path):
     return seed, work
 
 
+def _render(seed, work, tier, sample_root, out_dir, prefix):
+    """Render `seed` to a content-addressed WAV under the renders dir.
+
+    Returns the payload the CLI prints, or None when the samples tier was
+    asked for without a sample root (the error is already on stderr).
+    The filename is prefixed by kind, so a base render and a candidate
+    render of identical bytes still get distinct files.
+    """
+    import hashlib
+    from muse_audio.audio import render_seed, SampleRootMissing
+    from muse_seed import dump_seed
+
+    tag = hashlib.sha256(
+        (tier + dump_seed(seed, fmt="json")).encode()
+    ).hexdigest()[:16]
+    dest = _resolve(out_dir) if out_dir else os.path.join(
+        REPO, "docs", "workbench", "data", "renders")
+    os.makedirs(dest, exist_ok=True)
+    wav_name = f"{prefix}-{tag}.wav"
+    try:
+        duration_sec, notes, digest, library = render_seed(
+            work, seed, os.path.join(dest, wav_name),
+            tier=tier, sample_root=sample_root)
+    except SampleRootMissing as e:
+        print(f"render error: {e}", file=sys.stderr)
+        return None
+    return {
+        "kind": prefix,
+        "tier": tier,
+        "library": library,
+        "wav": f"data/renders/{wav_name}",
+        "duration_sec": duration_sec,
+        "notes": notes,
+        "sha256": digest,
+    }
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="muse-rehearse", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -59,6 +98,21 @@ def main(argv=None):
     s.add_argument("seed")
     s.add_argument("directive")
     s.add_argument("--era", default="baroque")
+
+    rb = sub.add_parser("render-base",
+                        help="render the uncoached seed — the playback the "
+                             "candidate is compared against; writes only "
+                             "the content-addressed WAV")
+    rb.add_argument("seed")
+    rb.add_argument("--tier", default="sine", choices=["sine", "samples"],
+                    help="sine: instant stand-in; samples: VSCO 2 CE pools "
+                         "from the Rubato CDN (needs --sample-root or "
+                         "RUBATO_SAMPLE_ROOT)")
+    rb.add_argument("--sample-root", default=None,
+                    help="local root of the VSCO 2 CE library")
+    rb.add_argument("--out-dir", default=None,
+                    help="render directory (default: "
+                         "docs/workbench/data/renders)")
 
     rd = sub.add_parser("render-dry-run",
                         help="compile the candidate and render what it "
@@ -85,6 +139,14 @@ def main(argv=None):
 
     args = ap.parse_args(argv)
     seed, work = _load(args.seed)
+
+    if args.cmd == "render-base":
+        payload = _render(seed, work, args.tier, args.sample_root,
+                          args.out_dir, "base")
+        if payload is None:
+            return 1
+        print(json.dumps(payload))
+        return 0
 
     try:
         directive = parse_directive(args.directive, seed=seed, work=work)
@@ -142,71 +204,14 @@ def main(argv=None):
         # only the content-addressed WAV. The render is sub-second, so
         # there is no cache to keep honest — same candidate always yields
         # the same filename and the same bytes.
-        import hashlib
-        from muse_audio.audio import render_seed, SampleRootMissing
-        from muse_seed import dump_seed
         candidate, diff = dry_run(directive, seed, args.era, work)
-        tag = hashlib.sha256(
-            (args.tier + dump_seed(candidate, fmt="json")).encode()
-        ).hexdigest()[:16]
-        out_dir = _resolve(args.out_dir) if args.out_dir else os.path.join(
-            REPO, "docs", "workbench", "data", "renders")
-        os.makedirs(out_dir, exist_ok=True)
-        wav_name = f"candidate-{tag}.wav"
-        try:
-            duration_sec, notes, digest, library = render_seed(
-                work, candidate, os.path.join(out_dir, wav_name),
-                tier=args.tier, sample_root=args.sample_root)
-        except SampleRootMissing as e:
-            print(f"render error: {e}", file=sys.stderr)
+        payload = _render(candidate, work, args.tier, args.sample_root,
+                          args.out_dir, "candidate")
+        if payload is None:
             return 1
-        print(json.dumps({
-            "directive": args.directive,
-            "changed": sorted(diff.get("changes", {}).keys()),
-            "tier": args.tier,
-            "library": library,
-            "wav": f"data/renders/{wav_name}",
-            "duration_sec": duration_sec,
-            "notes": notes,
-            "sha256": digest,
-        }))
-        return 0
-        # The candidate lives only in memory: compile it, probe it against
-        # the base, and report both probe sets. Nothing is written — the
-        # commit path stays the only writer (R2 item 7).
-        #
-        # The payload is the *score*, not the diff: the seed-sensitive
-        # probes (budget_fit, assertions, coverage) plus the gate probes
-        # (fidelity, determinism) for base and candidate. delta_curves is
-        # work-fixed (the mockup is deterministic from the work, not the
-        # seed), so it rides once as context. The full param diff stays
-        # with dry-run; this command reports only the changed top-level
-        # keys. Everything is sized to fit the runner's stdout window.
-        from muse_probes.probes import compute_probes
-        candidate, diff = dry_run(directive, seed, args.era, work)
-        base_report = compute_probes(seed, work, era=args.era)
-        cand_report = compute_probes(candidate, work, prior_seed=seed,
-                                     era=args.era)
-
-        def score_view(report):
-            probes = json.loads(report.to_json())["probes"]
-            return {
-                "ok": report.ok,
-                "budget_fit": probes["budget_fit"],
-                "assertions": probes["assertions"],
-                "coverage": probes["coverage"],
-                "fidelity_guard": probes["fidelity_guard"],
-                "determinism": probes["determinism"],
-            }
-
-        base_probes = json.loads(base_report.to_json())["probes"]
-        print(json.dumps({
-            "directive": args.directive,
-            "changed": sorted(diff.get("changes", {}).keys()),
-            "base": score_view(base_report),
-            "candidate": score_view(cand_report),
-            "delta_curves": base_probes["delta_curves"],
-        }))
+        payload["directive"] = args.directive
+        payload["changed"] = sorted(diff.get("changes", {}).keys())
+        print(json.dumps(payload))
         return 0
 
     dpath, spath = commit_directive(

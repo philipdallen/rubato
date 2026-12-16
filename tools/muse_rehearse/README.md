@@ -11,6 +11,7 @@ directive is the lineage root of that rehearsal branch.
 ```bash
 python3 tools/muse_rehearse/cli.py dry-run <seed.yaml> "<directive>"
 python3 tools/muse_rehearse/cli.py score-dry-run <seed.yaml> "<directive>"
+python3 tools/muse_rehearse/cli.py render-base <seed.yaml>
 python3 tools/muse_rehearse/cli.py render-dry-run <seed.yaml> "<directive>"
 python3 tools/muse_rehearse/cli.py commit <seed.yaml> <slug> "<directive>"
 ```
@@ -23,6 +24,14 @@ python3 tools/muse_rehearse/cli.py commit <seed.yaml> <slug> "<directive>"
   prints the base/candidate comparison. This is the score the dry run
   cannot show (which knobs turned vs did it help). Also writes nothing;
   the payload is sized to fit the runner's stdout window.
+- `render-base` renders the selected seed **as it stands**, with no
+  directive compiled — the playback a candidate is heard against. It
+  writes only the content-addressed WAV (`base-<tag>.wav`, same
+  gitignored `docs/workbench/data/renders/` directory, same tier flags
+  as `render-dry-run`) and prints the tier, library, duration, note
+  count and sha256. Registered with the workbench runner as
+  `muse_rehearse.render-base`. The `base-`/`candidate-` filename prefix
+  keeps the two files distinct even when their bytes match.
 - `render-dry-run` compiles the candidate and renders what it sounds
   like, writing only the content-addressed WAV under
   `docs/workbench/data/renders/` (gitignored, reproducible on demand).

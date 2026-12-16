@@ -27,6 +27,7 @@ PAGES = (
     "/workbench/detail.html",
     "/workbench/files.html",
     "/workbench/terminal.html",
+    "/workbench/coach.html",
     "/boardroom/",
     "/boardroom/deck.html",
     "/boardroom/status.html",

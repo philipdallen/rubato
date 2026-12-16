@@ -30,6 +30,7 @@ from muse_seed import load_seed  # noqa: E402
 
 from muse_rehearse import (  # noqa: E402
     DirectiveError, parse_directive, dry_run, commit_directive,
+    describe_directive,
 )
 
 REPO = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -191,6 +192,7 @@ def main(argv=None):
         base_probes = json.loads(base_report.to_json())["probes"]
         print(json.dumps({
             "directive": args.directive,
+            "summary": describe_directive(directive, work),
             "changed": sorted(diff.get("changes", {}).keys()),
             "base": score_view(base_report),
             "candidate": score_view(cand_report),

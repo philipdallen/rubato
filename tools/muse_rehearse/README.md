@@ -23,7 +23,10 @@ python3 tools/muse_rehearse/cli.py commit <seed.yaml> <slug> "<directive>"
   the base seed — budget fit, assertions, coverage, the gate — and
   prints the base/candidate comparison. This is the score the dry run
   cannot show (which knobs turned vs did it help). Also writes nothing;
-  the payload is sized to fit the runner's stdout window.
+  the payload is sized to fit the runner's stdout window. It carries a
+  `summary` list too — the change in the conductor's words ("bar 8: the
+  tempo eases and returns"), which is the sentence the coaching console
+  shows above the probe tables.
 - `render-base` renders the selected seed **as it stands**, with no
   directive compiled — the playback a candidate is heard against. It
   writes only the content-addressed WAV (`base-<tag>.wav`, same

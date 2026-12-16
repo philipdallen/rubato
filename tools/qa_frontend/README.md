@@ -46,6 +46,15 @@ is a one-time environment cost; CI caches it). Live count:
   (`test_anchor_fragments.py` — #313)
 - every served page fits a six-width sweep (320/375/768/900/1024/1280) with
   the offending element named on failure (`test_mobile_widths.py` — #314)
+- the coaching console's whole loop, in a real browser against the real
+  runner on one origin: the score opens (piano-roll image loads, follows the
+  work, falls back when a work has no image), Play base returns a real WAV,
+  a typed or spoken comment renders base + coached audio with the difference
+  explained and byte-different WAVs, Approve issues the commit path and
+  reports what was written, Continue coaching writes nothing and keeps the
+  round, every control has a hover/focus tooltip inside the viewport, the
+  samples tier explains a missing sample root, and no console errors
+  (`test_workbench_coach_console.py`)
 
 ## Mobile overflow: the shared helper
 

@@ -55,6 +55,16 @@ is a one-time environment cost; CI caches it). Live count:
   round, every control has a hover/focus tooltip inside the viewport, the
   samples tier explains a missing sample root, and no console errors
   (`test_workbench_coach_console.py`)
+- the same console on a **static host** — `docs/` over a plain HTTP server,
+  so there is no `/api/run`, no sample library and no key, like the Cloudflare
+  Worker that serves the hosted workbench: Play base and Render synthesise
+  sine audio in the page, a typed or spoken comment comes back with the
+  base/coached comparison and the change sentence, Approve saves the
+  directive, revision and session log in `localStorage` and a reload keeps
+  them, Continue writes nothing, the samples tier says what it needs, an
+  invalid comment makes no request at all, and the page's engine is checked
+  for parity against the Python compiler, scorer and renderer
+  (`test_workbench_coach_hosted.py`)
 
 ## Mobile overflow: the shared helper
 

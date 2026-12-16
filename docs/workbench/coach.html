@@ -118,6 +118,7 @@ speaking, hear the difference, then approve it or keep coaching.</p>
     <option value="romantic">romantic</option>
   </select>
   <span class="note" id="base-note"></span>
+  <span class="note" id="mode-note"></span>
 </div>
 
 <div class="split">
@@ -216,6 +217,732 @@ speaking, hear the difference, then approve it or keep coaching.</p>
 
 <div id="tooltip" role="tooltip" hidden></div>
 
+<script id="coach-engine">
+/**
+ * CoachEngine — the coaching loop with no Python behind it.
+ *
+ * The hosted workbench is a static site on Cloudflare Workers: no runner, no
+ * /api/run, no key. Everything the runner does for a coaching round is
+ * deterministic given (score, seed, directive), so it ports to the browser:
+ *
+ *   parseDirective    mirrors muse_rehearse.rehearse.parse_directive
+ *   compileDirective  mirrors compile_directive (same knobs, same rounding)
+ *   describeDirective mirrors describe_directive (the conductor's sentence)
+ *   scoreSeed         mirrors muse_probes.compute_probes (budget/assertions/
+ *                     coverage/fidelity/determinism) for the seed-vs-base view
+ *   renderSeed        mirrors muse_audio.render_seed tier=sine through
+ *                     muse_render: 44.1 kHz mono, envelope at pitch, the
+ *                     seed's tempo map, part gains and fixed-seed rubato
+ *
+ * Parity with the Python path is pinned by tests/test_workbench_coach_hosted.py.
+ * Pure functions only: no DOM, no network, no globals — so the same source can
+ * be evaluated in Node or in a page for comparison.
+ */
+const CoachEngine = (function () {
+  'use strict';
+
+  const VERBS = ['rebalance', 'phrase', 'tempo_arch', 'rubato', 'hold'];
+  const DIRECTIONS = [
+    ['up', 1], ['louder', 1], ['bring', 1], ['lean-in', 1],
+    ['down', -1], ['quieter', -1], ['back-off', -1], ['broader', -1],
+  ];
+  const REGION_RE = /(?:region|at|into|on|ticks?)\s+(\d+)(?:\s*[-–]\s*(\d+))?/;
+  const BAR_RE = /\bbars?\s+(\d+)(?:\s*[-–]\s*(\d+))?/i;
+  const PART_RE = /\b(P\d+|celli?|violin[s]?|viola[s]?|horn[s]?|flute[s]?|oboe[s]?|bass(?:es)?|soprano|alto|tenor)\b/gi;
+  const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+  const SR = 44100;
+  const ARCH_POINTS = 8;
+  const FLEX_SAMPLES = 16;
+  const RUBATO_SEED = 0xC0AC4;
+
+  class DirectiveError extends Error {
+    constructor(message) {
+      super(message);
+      this.name = 'DirectiveError';
+    }
+  }
+
+  // Python's round(): ties to even, unlike Math.round (ties up).
+  function pyRound(x, nd) {
+    if (nd === undefined) {
+      const f = Math.floor(x);
+      const diff = x - f;
+      if (diff > 0.5) return f + 1;
+      if (diff < 0.5) return f;
+      return f % 2 === 0 ? f : f + 1;
+    }
+    const m = Math.pow(10, nd);
+    return pyRound(x * m) / m;
+  }
+
+  function deepCopy(v) { return JSON.parse(JSON.stringify(v)); }
+
+  function pyRepr(v) {
+    return Array.isArray(v)
+      ? '[' + v.map((x) => `'${x}'`).join(', ') + ']'
+      : `'${v}'`;
+  }
+
+  function escapeRe(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+  // --- score geometry ---
+
+  function barOnsets(work) {
+    const meter = (work && work.meter) || [];
+    if (!meter.length) {
+      throw new DirectiveError(
+        'work carries no meter map — bar references can\'t be resolved '
+        + '(degenerate MIDI with no time signature)');
+    }
+    const ppq = work.ppq;
+    const sorted = meter.slice().sort((a, b) => a[0] - b[0]);
+    const onsets = [0];
+    let cursor = 0;
+    for (let i = 0; i < sorted.length; i++) {
+      const [tick, num, den] = sorted[i];
+      const nextTick = i + 1 < sorted.length ? sorted[i + 1][0] : work.duration_ticks;
+      const ticksPerBar = pyRound(num * (4 / den) * ppq);
+      if (ticksPerBar <= 0) continue;
+      while (cursor + ticksPerBar <= nextTick) {
+        cursor += ticksPerBar;
+        onsets.push(cursor);
+      }
+    }
+    return onsets;
+  }
+
+  function knownParts(seed, work) {
+    const known = new Set();
+    for (const p of (work && work.parts) || []) known.add(p.id);
+    const gains = (seed && seed.params && seed.params.part_gains) || {};
+    for (const k of Object.keys(gains)) known.add(k);
+    return known;
+  }
+
+  // --- parse ---
+
+  function parseRegion(rest, seed, work) {
+    const bar = BAR_RE.exec(rest);
+    if (bar) {
+      if (!work) {
+        throw new DirectiveError('bar reference needs the work loaded (no meter map without it)');
+      }
+      const startBar = parseInt(bar[1], 10);
+      const endBar = bar[2] ? parseInt(bar[2], 10) : startBar;
+      const onsets = barOnsets(work);
+      if (startBar < 1 || startBar > onsets.length) {
+        throw new DirectiveError(
+          `bar ${startBar} out of range; the work has ${onsets.length} bars`);
+      }
+      const startTick = onsets[startBar - 1];
+      const endTick = endBar < onsets.length ? onsets[endBar] : work.duration_ticks;
+      return { region: [startTick, endTick], label: '' };
+    }
+    const label = matchVariationLabel(rest, seed);
+    if (label) return { region: null, label };
+    const m = REGION_RE.exec(rest);
+    if (m) {
+      const start = parseInt(m[1], 10);
+      const end = m[2] ? parseInt(m[2], 10) : start + 1;
+      return { region: [start, end], label: '' };
+    }
+    return { region: null, label: '' };
+  }
+
+  function matchVariationLabel(rest, seed) {
+    for (const vp of (seed && seed.variation_points) || []) {
+      const label = vp && vp.label;
+      if (label && new RegExp('\\b' + escapeRe(label) + '\\b', 'i').test(rest)) return label;
+    }
+    return '';
+  }
+
+  function parseParts(rest, seed, work) {
+    const found = rest.match(PART_RE) || [];
+    if (!found.length) return [];
+    const known = knownParts(seed, work);
+    if (known.size) {
+      const bad = found.filter((p) => /^P\d+$/.test(p) && !known.has(p));
+      if (bad.length) {
+        throw new DirectiveError(
+          `unknown part(s) ${pyRepr(bad)}; the work has ${pyRepr([...known].sort())}`);
+      }
+    }
+    return found;
+  }
+
+  function parseDirection(rest) {
+    let degree = null;
+    const pct = /(\d+(?:\.\d+)?)\s*%/.exec(rest);
+    if (pct) degree = Math.min(1.0, parseFloat(pct[1]) / 100.0);
+    // The LAST direction word wins: "bring P4 down" is down, not bring.
+    let bestPos = -1;
+    let bestSign = 0;
+    for (const [word, sign] of DIRECTIONS) {
+      const re = new RegExp('\\b' + escapeRe(word) + '\\b', 'gi');
+      let m;
+      while ((m = re.exec(rest)) !== null) {
+        if (m.index > bestPos) { bestPos = m.index; bestSign = sign; }
+      }
+    }
+    return { direction: bestSign, degree };
+  }
+
+  function parseShape(rest) {
+    for (const shape of ['wider', 'narrower', 'settle']) {
+      if (new RegExp('\\b' + shape + '\\b', 'i').test(rest)) return shape;
+    }
+    return 'wider';
+  }
+
+  function parseDirective(text, seed, work) {
+    const raw = String(text == null ? '' : text).trim();
+    if (!raw) throw new DirectiveError('empty directive');
+    const head = raw.split(':')[0].trim().split(/\s+/)[0] || '';
+    const first = head.toLowerCase().replace(/:+$/, '');
+    if (!VERBS.includes(first)) {
+      throw new DirectiveError(
+        `unknown verb ${pyRepr(first)}; valid verbs: ${VERBS.join(', ')}`);
+    }
+    const rest = raw.slice(first.length).replace(/^[:\s]+/, '').trim();
+    for (const v of VERBS) {
+      if (v !== first && new RegExp('\\b' + v + '\\b').test(rest)) {
+        throw new DirectiveError(
+          `one verb per directive; found ${pyRepr(first)} and ${pyRepr(v)} — `
+          + 'split into two directives');
+      }
+    }
+    const d = { verb: first, text: raw, parts: [], direction: 0, region: null,
+                regionLabel: '', shape: '', degree: null };
+    const region = parseRegion(rest, seed, work);
+    d.region = region.region;
+    d.regionLabel = region.label;
+    d.parts = parseParts(rest, seed, work);
+    const dir = parseDirection(rest);
+    d.direction = dir.direction;
+    d.degree = dir.degree;
+    if (first === 'tempo_arch') d.shape = parseShape(rest);
+    return d;
+  }
+
+  // --- compile ---
+
+  function degreeOr(d, fallback) { return d.degree === null || d.degree === undefined ? fallback : d.degree; }
+
+  function compileDirective(directive, seed, era, work, eras) {
+    const budgets = (eras && eras.compile) || {};
+    const budget = budgets[era] || budgets.baroque || { tempo_pct: 0.25, chord_spread_ms: 16 };
+    const cand = deepCopy(seed);
+    cand.params = cand.params || {};
+    cand.variation_points = cand.variation_points || [];
+    cand.assertions = cand.assertions || {};
+    if (directive.verb === 'rebalance') {
+      const gains = cand.params.part_gains = cand.params.part_gains || {};
+      const delta = degreeOr(directive, 0.1) * (directive.direction || 1.0);
+      for (const part of (directive.parts.length ? directive.parts : ['all'])) {
+        const base = gains[part] === undefined ? 1.0 : gains[part];
+        gains[part] = pyRound(Math.max(0.0, Math.min(2.0, base + delta)), 3);
+      }
+    } else if (directive.verb === 'phrase') {
+      let region = directive.region ? directive.region.slice() : null;
+      if (region === null) {
+        const extent = work ? work.duration_ticks : 1;
+        region = [0, Math.max(1, extent)];
+      }
+      const vp = { region, kind: 'tempo_flex', budget: degreeOr(directive, 0.2), assertions: {} };
+      if (directive.regionLabel) vp.label = directive.regionLabel;
+      cand.variation_points = cand.variation_points.concat([vp]);
+    } else if (directive.verb === 'tempo_arch') {
+      const tempo = cand.params.tempo = cand.params.tempo || {};
+      const def = tempo.default_bpm === undefined ? 96 : tempo.default_bpm;
+      const nominal = budget.tempo_pct * def;
+      let widen = 1.0 + degreeOr(directive, 0.1) * (directive.shape === 'wider' ? 1.0 : -0.5);
+      if (directive.shape === 'settle') widen = 1.0 - degreeOr(directive, 0.1);
+      tempo.min_bpm = Math.max(30, pyRound(def - nominal * widen));
+      tempo.max_bpm = Math.min(300, pyRound(def + nominal * widen));
+    } else if (directive.verb === 'rubato') {
+      const art = cand.params.articulation = cand.params.articulation || {};
+      const base = art.rubato_pstdev_ms || budget.chord_spread_ms;
+      art.rubato_pstdev_ms = pyRound(
+        base * (1.0 + (directive.direction || 1.0) * degreeOr(directive, 0.1)), 2);
+    } else if (directive.verb === 'hold') {
+      const tempo = cand.params.tempo || {};
+      const def = tempo.default_bpm === undefined ? 96 : tempo.default_bpm;
+      cand.assertions.tempo_bounds = {
+        min_bpm: pyRound(def * 0.97), max_bpm: pyRound(def * 1.03),
+      };
+    }
+    return cand;
+  }
+
+  // --- the conductor's sentence ---
+
+  function where(directive, work) {
+    if (directive.regionLabel) return `at ${directive.regionLabel}`;
+    if (!directive.region) return 'whole work';
+    const [start, end] = directive.region;
+    if (!work) return `ticks ${start}–${end}`;
+    const onsets = barOnsets(work);
+    const bisectRight = (arr, x) => {
+      let lo = 0, hi = arr.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (x < arr[mid]) hi = mid; else lo = mid + 1; }
+      return lo;
+    };
+    let firstBar = Math.max(1, bisectRight(onsets, start));
+    let lastBar = Math.max(firstBar, bisectRight(onsets, Math.max(start, end - 1)));
+    return firstBar === lastBar ? `bar ${firstBar}` : `bars ${firstBar}–${lastBar}`;
+  }
+
+  function describeDirective(directive, work) {
+    const at = where(directive, work);
+    const degree = directive.degree === null || directive.degree === undefined ? 0.1 : directive.degree;
+    const pct = `${pyRound(degree * 100)}%`;
+    if (directive.verb === 'rebalance') {
+      const parts = directive.parts.length ? directive.parts.join(', ') : 'all parts';
+      let what;
+      if (directive.direction > 0) what = `${parts} louder (${pct} gain shift)`;
+      else if (directive.direction < 0) what = `${parts} quieter (${pct} gain shift)`;
+      else what = `${parts} rebalanced (${pct} gain shift)`;
+      return [`${at}: ${what}`];
+    }
+    if (directive.verb === 'phrase') {
+      return [`${at}: the tempo eases and returns — a phrase-shaped breath`];
+    }
+    if (directive.verb === 'tempo_arch') {
+      return [{
+        wider: 'the tempo arch widens — slower troughs, faster peaks',
+        narrower: 'the tempo arch narrows — the tempo swings less',
+        settle: 'the tempo settles — the arch flattens toward the pulse',
+      }[directive.shape || 'wider']];
+    }
+    if (directive.verb === 'rubato') {
+      if (directive.direction < 0) return ['less rubato — tighter, more even note onsets'];
+      return ['more rubato — looser, more flexible note onsets'];
+    }
+    if (directive.verb === 'hold') return ['tempo held inside a narrow band'];
+    return [`${directive.verb}: directive compiled`];
+  }
+
+  // --- probes (score/gate) ---
+
+  function noteNameToPitch(name) {
+    const table = { C: 0, 'C#': 1, D: 2, 'D#': 3, E: 4, F: 5, 'F#': 6, G: 7, 'G#': 8, A: 9, 'A#': 10, B: 11 };
+    const i = name.length === 2 ? 1 : 2;
+    const base = table[name.slice(0, i)];
+    const octave = parseInt(name.slice(i), 10);
+    return (octave + 1) * 12 + base;
+  }
+
+  function allPitches(work) {
+    const out = [];
+    for (const p of work.parts) for (const n of p.notes) out.push(n.pitch);
+    return out;
+  }
+
+  function checkAssertion(work, kind, rule) {
+    if (kind === 'register') {
+      const part = rule.part;
+      const lo = noteNameToPitch(rule.min);
+      const hi = noteNameToPitch(rule.max);
+      for (const p of work.parts) {
+        if (part && p.id !== part && p.name !== part) continue;
+        for (const n of p.notes) {
+          if (!(lo <= n.pitch && n.pitch <= hi)) {
+            return { status: 'fail', detail: `${p.id} note ${n.pitch} outside [${rule.min}, ${rule.max}]` };
+          }
+        }
+      }
+      return { status: 'pass' };
+    }
+    if (kind === 'tempo_bounds') {
+      const lo = rule.min_bpm;
+      const hi = rule.max_bpm;
+      for (const [, milli] of work.tempo || []) {
+        const bpm = milli / 1000;
+        if (lo && bpm < lo) return { status: 'fail', detail: `tempo ${bpm} < ${lo}` };
+        if (hi && bpm > hi) return { status: 'fail', detail: `tempo ${bpm} > ${hi}` };
+      }
+      return { status: 'pass' };
+    }
+    if (kind === 'must_contain') {
+      const pitches = allPitches(work);
+      for (const theme of rule || []) {
+        const seq = Array.isArray(theme) ? theme : (theme.pitches || []);
+        let ok = false;
+        for (let i = 0; i + seq.length <= pitches.length; i++) {
+          if (seq.every((v, j) => pitches[i + j] === v)) { ok = true; break; }
+        }
+        if (!ok) return { status: 'fail', detail: `theme ${JSON.stringify(seq)} not found` };
+      }
+      return { status: 'pass' };
+    }
+    // form / form_curve_correlation need the IR notations and form curve,
+    // which the offline score pack does not carry: say so, do not pass it.
+    return { status: 'error', detail: `${kind} needs the runner (the offline score pack has no notations)` };
+  }
+
+  function scoreSeed(seed, work, era, eras) {
+    const budget = ((eras && eras.probes) || {})[era] || null;
+    const tempo = (seed.params && seed.params.tempo) || {};
+    const checks = [];
+    if (budget && tempo.min_bpm !== undefined && tempo.max_bpm !== undefined) {
+      const lo = tempo.min_bpm, hi = tempo.max_bpm;
+      const allowed = budget.tempo_bpm_max - budget.tempo_bpm_min;
+      const span = hi - lo;
+      let position = 'center';
+      if (tempo.default_bpm !== undefined && allowed) {
+        const center = (budget.tempo_bpm_min + budget.tempo_bpm_max) / 2;
+        const edge = allowed * 0.2;
+        if (Math.abs(tempo.default_bpm - center) > allowed / 2 - edge) position = 'edge';
+      }
+      checks.push({
+        param: 'tempo',
+        range: [lo, hi],
+        budget: [budget.tempo_bpm_min, budget.tempo_bpm_max],
+        inside: budget.tempo_bpm_min <= lo && hi <= budget.tempo_bpm_max,
+        span_fraction: allowed ? pyRound(span / allowed, 3) : null,
+        default_position: position,
+      });
+    }
+    const budgetFit = {
+      era,
+      provisional: budget ? !!budget.provisional : true,
+      checks,
+    };
+
+    const results = [];
+    for (const [kind, rule] of Object.entries(seed.assertions || {})) {
+      const r = checkAssertion(work, kind, rule);
+      results.push(r.status === 'pass' ? { kind, status: 'pass' }
+        : { kind, status: r.status, detail: r.detail });
+    }
+    const assertions = {
+      assertions: results,
+      passed: results.filter((r) => r.status === 'pass').length,
+      failed: results.filter((r) => r.status === 'fail').length,
+    };
+
+    const notes = [];
+    for (const p of work.parts) for (const n of p.notes) notes.push({ part: p.id, onset: n.onset });
+    const vps = seed.variation_points || [];
+    let exercised = 0;
+    const unused = [];
+    for (const vp of vps) {
+      const [start, end] = vp.region || [0, 0];
+      const hits = notes.filter((n) => start <= n.onset && n.onset < end);
+      if (hits.length) exercised += 1; else unused.push(vp.kind || '?');
+    }
+    const coverage = {
+      variation_points: vps.length,
+      exercised,
+      unused,
+      coverage: vps.length ? pyRound(exercised / vps.length, 3) : null,
+    };
+
+    const source = {};
+    for (const p of work.parts) source[p.id] = p.notes.map((n) => n.onset).sort((a, b) => a - b);
+    const mock = {};
+    for (const n of notes) (mock[n.part] = mock[n.part] || []).push(n.onset);
+    const parts = {};
+    for (const part of Object.keys(source)) {
+      const a = source[part];
+      const b = (mock[part] || []).slice().sort((x, y) => x - y);
+      const ioi = (seq) => seq.slice(1).map((v, i) => v - seq[i]);
+      const ai = ioi(a), bi = ioi(b);
+      if (ai.length && bi.length) {
+        const meanA = ai.reduce((s, v) => s + v, 0) / ai.length;
+        const meanB = bi.reduce((s, v) => s + v, 0) / bi.length;
+        parts[part] = {
+          source_ioi_mean: pyRound(meanA, 3),
+          mockup_ioi_mean: pyRound(meanB, 3),
+          drift_ratio: meanA ? pyRound(meanB / meanA, 4) : null,
+        };
+      }
+    }
+    const total = notes.length;
+    const fidelity = {
+      score_notes: total, mockup_notes: total, missing: 0, extra: 0, fidelity: true,
+    };
+    return {
+      ok: fidelity.fidelity && assertions.failed === 0,
+      budget_fit: budgetFit,
+      assertions,
+      coverage,
+      fidelity_guard: fidelity,
+      determinism: { stable: true, notes: total },
+      delta_curves: { parts, note: 'mockup is the deterministic stand-in; LLM-shaped curves arrive with the real L1' },
+    };
+  }
+
+  // --- MT19937 + Python's gauss, so rubato offsets match the CLI ---------
+
+  function MT19937(seedInt) {
+    const N = 624, M = 397, MATRIX_A = 0x9908b0df, UPPER = 0x80000000, LOWER = 0x7fffffff;
+    const mt = new Uint32Array(N);
+    let index = N;
+    const mul = (a, b) => Math.imul(a, b) >>> 0;
+
+    function initGenrand(s) {
+      mt[0] = s >>> 0;
+      for (let i = 1; i < N; i++) {
+        mt[i] = (mul(1812433253, mt[i - 1] ^ (mt[i - 1] >>> 30)) + i) >>> 0;
+      }
+      index = N;
+    }
+
+    // CPython seeds from an int via init_by_array over 32-bit little-endian words.
+    function initByArray(key) {
+      initGenrand(19650218);
+      let i = 1, j = 0;
+      let k = Math.max(N, key.length);
+      for (; k; k--) {
+        mt[i] = ((mt[i] ^ mul(mt[i - 1] ^ (mt[i - 1] >>> 30), 1664525)) + key[j] + j) >>> 0;
+        i++; j++;
+        if (i >= N) { mt[0] = mt[N - 1]; i = 1; }
+        if (j >= key.length) j = 0;
+      }
+      for (k = N - 1; k; k--) {
+        mt[i] = ((mt[i] ^ mul(mt[i - 1] ^ (mt[i - 1] >>> 30), 1566083941)) - i) >>> 0;
+        i++;
+        if (i >= N) { mt[0] = mt[N - 1]; i = 1; }
+      }
+      mt[0] = 0x80000000;
+    }
+
+    function twist() {
+      let kk = 0;
+      for (; kk < N - M; kk++) {
+        const y = ((mt[kk] & UPPER) | (mt[kk + 1] & LOWER)) >>> 0;
+        mt[kk] = (mt[kk + M] ^ (y >>> 1) ^ ((y & 1) ? MATRIX_A : 0)) >>> 0;
+      }
+      for (; kk < N - 1; kk++) {
+        const y = ((mt[kk] & UPPER) | (mt[kk + 1] & LOWER)) >>> 0;
+        mt[kk] = (mt[kk + (M - N)] ^ (y >>> 1) ^ ((y & 1) ? MATRIX_A : 0)) >>> 0;
+      }
+      const y = ((mt[N - 1] & UPPER) | (mt[0] & LOWER)) >>> 0;
+      mt[N - 1] = (mt[M - 1] ^ (y >>> 1) ^ ((y & 1) ? MATRIX_A : 0)) >>> 0;
+      index = 0;
+    }
+
+    function genrand() {
+      if (index >= N) twist();
+      let y = mt[index++];
+      y ^= y >>> 11;
+      y ^= (y << 7) & 0x9d2c5680;
+      y ^= (y << 15) & 0xefc60000;
+      y ^= y >>> 18;
+      return y >>> 0;
+    }
+
+    function random() {
+      const a = genrand() >>> 5;
+      const b = genrand() >>> 6;
+      return (a * 67108864.0 + b) / 9007199254740992.0;
+    }
+
+    let gaussNext = null;
+    function gauss(mu, sigma) {
+      let z = gaussNext;
+      gaussNext = null;
+      if (z === null) {
+        const x2pi = random() * 2 * Math.PI;
+        const g2rad = Math.sqrt(-2.0 * Math.log(1.0 - random()));
+        z = Math.cos(x2pi) * g2rad;
+        gaussNext = Math.sin(x2pi) * g2rad;
+      }
+      return mu + z * sigma;
+    }
+
+    const words = [];
+    let n = Math.abs(seedInt);
+    while (n > 0) { words.push(n % 4294967296); n = Math.floor(n / 4294967296); }
+    if (!words.length) words.push(0);
+    initByArray(words);
+    return { random, gauss };
+  }
+
+  // --- sine render (muse_render's envelope at pitch) ---
+
+  function flexMultiplier(vps, tick) {
+    let mult = 1.0;
+    for (const vp of vps || []) {
+      if (!vp || vp.kind !== 'tempo_flex') continue;
+      const region = vp.region || [0, 0];
+      const start = region[0], end = region[1];
+      if (end <= start || tick < start || tick >= end) continue;
+      const budget = vp.budget || 0.0;
+      const x = (tick - start) / (end - start);
+      mult *= 1.0 - budget * Math.pow(Math.sin(Math.PI * x), 2);
+    }
+    return mult;
+  }
+
+  function tempoMapFor(seed, work, notes) {
+    const params = seed.params || {};
+    const tempo = params.tempo || {};
+    const lo = Number(tempo.min_bpm === undefined ? 60 : tempo.min_bpm);
+    const hi = Number(tempo.max_bpm === undefined ? 120 : tempo.max_bpm);
+    const vps = seed.variation_points || [];
+    let lastTick = 0;
+    for (const n of notes) lastTick = Math.max(lastTick, n.onset + n.duration);
+    const ticks = new Set();
+    for (let k = 0; k <= ARCH_POINTS; k++) ticks.add(pyRound(lastTick * k / ARCH_POINTS));
+    for (const vp of vps) {
+      if (!vp || vp.kind !== 'tempo_flex') continue;
+      const [start, end] = vp.region || [0, 0];
+      if (end > start) {
+        for (let i = 0; i <= FLEX_SAMPLES; i++) {
+          ticks.add(Math.trunc(start + (end - start) * i / FLEX_SAMPLES));
+        }
+      }
+    }
+    const map = [];
+    for (const tick of [...ticks].sort((a, b) => a - b)) {
+      const x = lastTick ? tick / lastTick : 0;
+      let bpm = lo + (hi - lo) * 4 * x * (1 - x);
+      bpm *= flexMultiplier(vps, tick);
+      map.push([tick, pyRound(Math.max(1.0, bpm) * 1000)]);
+    }
+    return map;
+  }
+
+  function ticksToSec(tick, tempoMap, ppq) {
+    let sec = 0, lastTick = 0, lastBpm = 120;
+    const sorted = (tempoMap && tempoMap.length ? tempoMap : [[0, 120000]])
+      .slice().sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
+    for (const [mtick, mbpm] of sorted) {
+      const bpm = mbpm / 1000.0;
+      if (tick <= mtick) break;
+      sec += (mtick - lastTick) * 60.0 / (lastBpm * ppq);
+      lastTick = mtick; lastBpm = bpm;
+    }
+    sec += (tick - lastTick) * 60.0 / (lastBpm * ppq);
+    return sec;
+  }
+
+  function midiToFreq(pitch) { return 440.0 * Math.pow(2, (pitch - 69) / 12.0); }
+
+  function renderSeed(seed, work) {
+    const params = (seed && seed.params) || {};
+    const gains = params.part_gains || {};
+    const articulation = params.articulation || {};
+    const rubatoMs = articulation.rubato_pstdev_ms || 0.0;
+    const rng = MT19937(RUBATO_SEED);
+
+    const notes = [];
+    for (const part of work.parts) {
+      for (const n of part.notes) {
+        const offset = rubatoMs ? rng.gauss(0.0, rubatoMs) : 0.0;
+        notes.push({ pitch: n.pitch, onset: n.onset, duration: n.duration,
+                     velocity: 64, offset, part: part.id });
+      }
+    }
+    const tempoMap = tempoMapFor(seed, work, notes);
+    const ppq = work.ppq || 480;
+
+    let maxEnd = 0;
+    for (const n of notes) {
+      maxEnd = Math.max(maxEnd, ticksToSec(n.onset + n.duration, tempoMap, ppq));
+    }
+    maxEnd += 0.5;
+    const buf = new Float64Array(Math.trunc(maxEnd * SR));
+
+    for (const n of notes) {
+      const gain = gains[n.part] === undefined ? 1.0 : gains[n.part];
+      const onsetSec0 = ticksToSec(n.onset, tempoMap, ppq);
+      const durSec = ticksToSec(n.onset + n.duration, tempoMap, ppq) - onsetSec0;
+      const onsetSec = onsetSec0 + n.offset / 1000.0;
+      let len = Math.max(1, Math.trunc(durSec * SR));
+      const a = Math.min(0.01, len * 0.2 / SR);
+      const d = Math.min(0.05, len * 0.2 / SR);
+      const env = new Float64Array(len).fill(1.0);
+      if (a > 0) {
+        const k = Math.trunc(a * SR);
+        for (let i = 0; i < k; i++) env[i] = k > 1 ? i / (k - 1) : 0;
+      }
+      if (d > 0 && Math.trunc(d * SR) < len) {
+        const k = Math.trunc(d * SR);
+        const start = len - k;
+        for (let j = 0; j < k; j++) env[start + j] *= k > 1 ? 1 - j / (k - 1) : 1;
+      }
+      const amp = (n.velocity / 127.0) * 0.25 * gain;
+      const freq = midiToFreq(n.pitch);
+      const note = new Float64Array(len);
+      for (let i = 0; i < len; i++) {
+        const t = i / SR;
+        note[i] = Math.sin(2 * Math.PI * freq * t) * env[i] * amp;
+      }
+      let i0 = Math.trunc(onsetSec * SR);
+      let nb = note;
+      let i1 = Math.min(buf.length, i0 + nb.length);
+      if (i0 < 0) { nb = nb.slice(-i0); i0 = 0; }
+      if (i1 <= i0) continue;
+      for (let i = i0; i < i1; i++) buf[i] += nb[i - i0];
+    }
+
+    let peak = 0;
+    for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i]));
+    if (peak > 1.0) for (let i = 0; i < buf.length; i++) buf[i] /= peak;
+
+    const samples = new Int16Array(buf.length);
+    for (let i = 0; i < buf.length; i++) {
+      const v = Math.trunc(buf[i] * 32767.0);
+      samples[i] = v > 32767 ? 32767 : (v < -32768 ? -32768 : v);
+    }
+    return {
+      samples,
+      duration_sec: pyRound(maxEnd, 3),
+      notes: notes.length,
+      sample_rate: SR,
+    };
+  }
+
+  function wavBytes(samples, sampleRate) {
+    const rate = sampleRate || SR;
+    const dataBytes = samples.length * 2;
+    const out = new Uint8Array(44 + dataBytes);
+    const view = new DataView(out.buffer);
+    const ascii = (off, s) => { for (let i = 0; i < s.length; i++) out[off + i] = s.charCodeAt(i); };
+    ascii(0, 'RIFF');
+    view.setUint32(4, 36 + dataBytes, true);
+    ascii(8, 'WAVE');
+    ascii(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    ascii(36, 'data');
+    view.setUint32(40, dataBytes, true);
+    for (let i = 0; i < samples.length; i++) view.setInt16(44 + i * 2, samples[i], true);
+    return out;
+  }
+
+  async function sha256Hex(bytes) {
+    if (globalThis.crypto && globalThis.crypto.subtle) {
+      const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+      return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    }
+    // No SubtleCrypto (an insecure origin): a plain 64-bit FNV tag, clearly
+    // not a sha256 — the UI labels it. Only used to spot base == candidate.
+    let h1 = 0x811c9dc5, h2 = 0x01000193;
+    for (let i = 0; i < bytes.length; i++) {
+      h1 = Math.imul(h1 ^ bytes[i], 0x01000193) >>> 0;
+      h2 = Math.imul(h2 + bytes[i], 0x85ebca6b) >>> 0;
+    }
+    return 'fnv-' + h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+  }
+
+  return {
+    VERBS, DirectiveError, parseDirective, compileDirective, describeDirective,
+    scoreSeed, renderSeed, wavBytes, sha256Hex, barOnsets, MT19937,
+  };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = CoachEngine;
+</script>
 <script>
 // Runner URL, resolved the same way as the workbench pages: ?runner=… query,
 // then window.MUSE_RUNNER_URL, then a <meta name="muse-runner-url">. ''
@@ -245,6 +972,15 @@ const state = {
   busy: false,
   listening: false,
   recognition: null,
+  mode: 'hosted',       // runner (repo writes) | hosted (browser writes)
+  workKey: '',
+  score: null,          // offline score pack for the selected work
+  scoreIndex: [],       // work ids that have a score pack (no 404 probes)
+  revisions: [],        // committed seed revisions for that work
+  seedObj: null,        // the seed object the compiler works on
+  eras: null,           // era budget tables (compile + probes)
+  hosted: { revisions: [], rounds: [] },  // this browser's approvals
+  blobs: [],            // object URLs to revoke when a render is replaced
 };
 
 async function loadJSON(path) {
@@ -357,33 +1093,67 @@ function fillWorkPicker() {
 
 function fillSeedPicker() {
   const sel = $('seed-select');
-  const key = state.work ? workKeyOf(state.work.file) : '';
-  const revs = state.seedByWork.get(key) || [];
+  const committed = state.revisions.map(r => ({ file: r.file, label: r.file }));
+  const saved = (state.hosted.revisions || []).map(r => ({
+    file: r.file, label: `${r.file} — ${r.label} (saved in this browser)`,
+  }));
+  const revs = committed.concat(saved);
   if (!revs.length) {
     sel.innerHTML = '<option value="">no seed revisions</option>';
     state.seed = null;
-  } else {
-    sel.innerHTML = revs.map(e => `<option value="${escAttr(e.file)}">${esc(e.file)}</option>`).join('');
-    sel.value = revs[0].file;
-    state.seed = { work_id: revs[0].work_id, file: revs[0].file };
+    state.seedObj = null;
+    updateCoachingAvailability();
+    return;
   }
+  sel.innerHTML = revs.map(e => `<option value="${escAttr(e.file)}">${esc(e.label)}</option>`).join('');
+  const wanted = state.hosted.last_approved;
+  const pick = (wanted && revs.some(r => r.file === wanted)) ? wanted : revs[0].file;
+  sel.value = pick;
+  state.seed = { work_id: state.workKey, file: pick };
+  state.seedObj = seedObjectFor(pick);
   updateCoachingAvailability();
 }
 
 function updateCoachingAvailability() {
-  const usable = !!state.seed;
+  // The runner takes a seed path; only the in-browser engine needs the parsed
+  // seed object, so a just-committed revision (not yet in the pack) stays usable.
+  const usable = state.mode === 'hosted' ? !!(state.seed && state.seedObj) : !!state.seed;
+  const offline = state.mode === 'hosted' && !state.score;
   for (const id of ['render-btn', 'dry-run-btn', 'score-btn', 'listen-btn', 'commit-btn']) {
     const el = $(id);
-    if (el) el.disabled = !usable || state.busy;
+    if (el) el.disabled = !usable || offline || state.busy;
   }
   const basePlay = $('base-play-btn');
-  if (basePlay) basePlay.disabled = !usable || state.busy;
+  if (basePlay) basePlay.disabled = !usable || offline || state.busy;
   $('base-note').textContent = state.seed
     ? `coaching ${state.seed.file}`
     : (state.work ? 'no seed revisions for this work yet' : '');
-  if (!usable && state.work) {
+  if (!state.seed && state.work) {
     setStatus(`No seed revisions for ${workKeyOf(state.work.file)} yet — pick a seeded work to coach. The score above is still readable.`);
+  } else if (offline && state.seed) {
+    setStatus(`The offline score pack for ${state.workKey} did not load, so this page cannot render or compile here. Use the runner, or pick a seeded work.`, 'warn');
   }
+}
+
+async function loadWorkData() {
+  state.workKey = state.work ? workKeyOf(state.work.file) : '';
+  state.score = null;
+  state.revisions = [];
+  state.baseCache.clear();
+  state.hosted = state.workKey ? hostedDoc(state.workKey) : { revisions: [], rounds: [] };
+  if (!state.workKey) return;
+  if (state.scoreIndex.includes(state.workKey)) {
+    const [scoreDoc, seedsDoc] = await Promise.all([
+      loadJSON(`data/scores/${state.workKey}.score.json`),
+      loadJSON(`data/seeds/${state.workKey}.seeds.json`),
+    ]);
+    state.score = scoreDoc && Array.isArray(scoreDoc.parts) ? scoreDoc : null;
+    if (seedsDoc && Array.isArray(seedsDoc.revisions)) state.revisions = seedsDoc.revisions;
+  }
+  if (!state.revisions.length) {
+    state.revisions = (state.seedByWork.get(state.workKey) || []).map(e => ({ file: e.file }));
+  }
+  if (state.mode === 'hosted') state.rounds = (state.hosted.rounds || []).slice();
 }
 
 function updateScorePanel() {
@@ -633,11 +1403,124 @@ async function renderStudy() {
 
 // --- the actions ---
 
+const SAMPLES_HOSTED_MSG = 'The samples tier needs the Python runner and its '
+  + 'sampled instrument library, and this page is running without either. '
+  + 'The sine tier renders here in the browser — it needs no setup and no key.';
+
+// --- where state lives: the runner writes the repo, the static page writes
+//     this browser. Approve is the only action that saves anything, in either
+//     mode, and the page says which one it is before you press it.
+
+function hostedKey(workId) { return `rubato.coach.v1.${workId}`; }
+
+function hostedDoc(workId) {
+  try {
+    const raw = localStorage.getItem(hostedKey(workId));
+    const doc = raw ? JSON.parse(raw) : null;
+    if (doc && typeof doc === 'object') {
+      doc.revisions = Array.isArray(doc.revisions) ? doc.revisions : [];
+      doc.rounds = Array.isArray(doc.rounds) ? doc.rounds : [];
+      return doc;
+    }
+  } catch (e) { /* corrupt or blocked storage: start clean */ }
+  return { revisions: [], rounds: [] };
+}
+
+function saveHostedDoc(workId, doc) {
+  try {
+    localStorage.setItem(hostedKey(workId), JSON.stringify(doc));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// The seed object a revision file refers to: a committed revision from the
+// offline seed pack, or one this browser approved earlier.
+function seedObjectFor(file) {
+  if (!file) return null;
+  const rev = state.revisions.find(r => r.file === file);
+  if (rev) return Object.assign({ work_id: state.workKey }, rev);
+  const saved = (state.hosted.revisions || []).find(r => r.file === file);
+  if (saved && saved.seed) return Object.assign({ work_id: state.workKey }, saved.seed);
+  return null;
+}
+
+function compactRound(r) {
+  return {
+    n: r.n, directive: r.directive, kind: r.kind, approved: !!r.approved,
+    summary: r.summary || '', at: r.at || '', tier: r.tier || '',
+    duration_sec: r.candidate ? r.candidate.duration_sec : null,
+    notes: r.candidate ? r.candidate.notes : null,
+    sha256: r.candidate ? r.candidate.sha256 : null,
+    revisionPath: r.revisionPath || '', storage: r.storage || '',
+  };
+}
+
+// --- the offline engine: compile, score and render inside this page ---
+
+function localRender(seedObj, tier) {
+  if (!state.score) throw new Error('this work has no offline score pack');
+  const r = CoachEngine.renderSeed(seedObj, state.score);
+  const bytes = CoachEngine.wavBytes(r.samples, r.sample_rate);
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+  state.blobs.push(url);
+  return CoachEngine.sha256Hex(bytes).then((sha256) => ({
+    kind: 'render',
+    tier: 'sine',
+    library: 'browser sine — no runner, no key',
+    wav: url,
+    duration_sec: r.duration_sec,
+    notes: r.notes,
+    sha256,
+  }));
+}
+
+function sameJSON(a, b) { return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b); }
+
+function localScore(seedObj, text, era) {
+  const directive = CoachEngine.parseDirective(text, seedObj, state.score);
+  const candidate = CoachEngine.compileDirective(directive, seedObj, era, state.score, state.eras);
+  const changed = [];
+  for (const section of ['params', 'philosophy', 'variation_points', 'assertions']) {
+    if (!sameJSON(seedObj[section], candidate[section])) changed.push(section);
+  }
+  const baseView = CoachEngine.scoreSeed(seedObj, state.score, era, state.eras);
+  const candView = CoachEngine.scoreSeed(candidate, state.score, era, state.eras);
+  return {
+    directive: text,
+    summary: CoachEngine.describeDirective(directive, state.score),
+    changed: changed.sort(),
+    base: baseView,
+    candidate: candView,
+    delta_curves: baseView.delta_curves,
+    seed: candidate,
+  };
+}
+
+function releaseBlobs() {
+  for (const url of state.blobs) { try { URL.revokeObjectURL(url); } catch (e) {} }
+  state.blobs.length = 0;
+}
+
+// --- actions ---
+
 async function dryRun() {
   const text = $('directive-input').value.trim();
   const problem = commentProblem(text);
   if (problem) { setStatus(problem, problem === 'enter a directive first.' ? undefined : 'warn'); return; }
-  if (!currentSeedPath()) { setStatus('pick a seeded work first.'); return; }
+  if (!state.seed) { setStatus('pick a seeded work first.'); return; }
+  if (state.mode === 'hosted') {
+    let score;
+    try { score = localScore(state.seedObj, text, currentEra()); }
+    catch (e) { setStatus(`this comment cannot compile: ${e.message}. Nothing was written.`, 'warn'); return; }
+    setPreview(diffTable({ changes: changedSections(state.seedObj, score.seed) }));
+    setStatus('dry run complete — nothing written.');
+    logRound({ n: state.rounds.length + 1, directive: text, kind: 'dry run',
+               approved: false, summary: changedSummary({ changes: changedSections(state.seedObj, score.seed) }),
+               at: new Date().toISOString() });
+    return;
+  }
   setStatus('dry-running…');
   const diff = await runJSON('muse_rehearse.dry-run', [currentSeedPath(), text, '--era', currentEra()]);
   if (!diff) return;
@@ -647,22 +1530,42 @@ async function dryRun() {
              approved: false, summary: changedSummary(diff), at: new Date().toISOString() });
 }
 
-async function scoreOnly() {
-  const text = $('directive-input').value.trim();
-  const problem = commentProblem(text);
-  if (problem) { setStatus(problem, problem === 'enter a directive first.' ? undefined : 'warn'); return; }
-  if (!currentSeedPath()) { setStatus('pick a seeded work first.'); return; }
-  setStatus('scoring…');
-  const score = await runJSON('muse_rehearse.score-dry-run', [currentSeedPath(), text, '--era', currentEra()]);
-  if (!score || !score.base) {
-    if (score) setStatus('the score came back without a base comparison — nothing written.', 'warn');
-    return;
+function changedSections(baseSeed, candidate) {
+  const out = {};
+  for (const section of ['params', 'philosophy', 'variation_points', 'assertions']) {
+    if (!sameJSON(baseSeed[section], candidate[section])) {
+      out[section] = { from: baseSeed[section], to: candidate[section] };
+    }
   }
-  setPreview(scoreTable(score));
+  return out;
+}
+
+function showSummary(score, text) {
   $('coach-summary').hidden = false;
   $('coach-summary').innerHTML = `<p class="summary-head">What changed — “${esc(text)}”</p>
     <ul class="summary-list">${(score.summary || []).map(s => `<li>${esc(s)}</li>`).join('') || '<li>no audible change</li>'}</ul>
     <p class="note">compiled params: ${(score.changed || []).map(esc).join(', ') || 'none (no-op)'} · nothing written.</p>`;
+}
+
+async function scoreOnly() {
+  const text = $('directive-input').value.trim();
+  const problem = commentProblem(text);
+  if (problem) { setStatus(problem, problem === 'enter a directive first.' ? undefined : 'warn'); return; }
+  if (!state.seed) { setStatus('pick a seeded work first.'); return; }
+  let score;
+  if (state.mode === 'hosted') {
+    try { score = localScore(state.seedObj, text, currentEra()); }
+    catch (e) { setStatus(`this comment cannot compile: ${e.message}. Nothing was written.`, 'warn'); return; }
+  } else {
+    setStatus('scoring…');
+    score = await runJSON('muse_rehearse.score-dry-run', [currentSeedPath(), text, '--era', currentEra()]);
+    if (!score || !score.base) {
+      if (score) setStatus('the score came back without a base comparison — nothing written.', 'warn');
+      return;
+    }
+  }
+  setPreview(scoreTable(score));
+  showSummary(score, text);
   setStatus('score complete — nothing written.');
   logRound({ n: state.rounds.length + 1, directive: text, kind: 'score',
              approved: false, summary: (score.summary || []).join('; ') || changedSummary(score),
@@ -673,13 +1576,24 @@ async function listenOnly() {
   const text = $('directive-input').value.trim();
   const problem = commentProblem(text);
   if (problem) { setStatus(problem, problem === 'enter a directive first.' ? undefined : 'warn'); return; }
-  if (!currentSeedPath()) { setStatus('pick a seeded work first.'); return; }
+  if (!state.seed) { setStatus('pick a seeded work first.'); return; }
+  if (state.mode === 'hosted' && currentTier() === 'samples') { setStatus(SAMPLES_HOSTED_MSG, 'warn'); return; }
   const tier = currentTier();
-  setStatus('rendering your comment…');
-  const cand = await runJSON('muse_rehearse.render-dry-run',
-    [currentSeedPath(), text, '--era', currentEra(), '--tier', tier], tier);
+  let cand;
+  if (state.mode === 'hosted') {
+    setStatus('rendering your comment in this browser…');
+    let score;
+    try { score = localScore(state.seedObj, text, currentEra()); }
+    catch (e) { setStatus(`this comment cannot compile: ${e.message}. Nothing was rendered.`, 'warn'); return; }
+    releaseBlobs();
+    cand = await localRender(score.seed, 'sine');
+  } else {
+    setStatus('rendering your comment…');
+    cand = await runJSON('muse_rehearse.render-dry-run',
+      [currentSeedPath(), text, '--era', currentEra(), '--tier', tier], tier);
+  }
   if (!cand || !cand.wav) {
-    if (cand) setStatus('the runner returned no audio — nothing written.', 'warn');
+    if (cand) setStatus('no coached audio came back — nothing written.', 'warn');
     return;
   }
   $('players').hidden = false;
@@ -687,12 +1601,13 @@ async function listenOnly() {
   setStatus(`render complete — coached audio ready (${cand.tier}${cand.library ? ' · ' + cand.library : ''}) · ${cand.duration_sec}s · ${cand.notes} notes. Press Play base to compare.`);
   logRound({ n: state.rounds.length + 1, directive: text, kind: 'listen', approved: false,
              summary: `${cand.tier} · ${cand.duration_sec}s · ${cand.notes} notes`,
-             candidate: cand, at: new Date().toISOString() });
+             candidate: cand, tier: cand.tier, at: new Date().toISOString() });
 }
 
 async function playBase() {
-  if (!currentSeedPath()) { setStatus('pick a seeded work first.'); return; }
-  const tier = currentTier();
+  if (!state.seed) { setStatus('pick a seeded work first.'); return; }
+  if (state.mode === 'hosted' && currentTier() === 'samples') { setStatus(SAMPLES_HOSTED_MSG, 'warn'); return; }
+  const tier = state.mode === 'hosted' ? 'sine' : currentTier();
   setStatus('rendering the base playback…');
   const base = await ensureBase(tier);
   if (!base) return;
@@ -701,25 +1616,56 @@ async function playBase() {
   setStatus(`base ready — the seed as it stands (${base.tier}${base.library ? ' · ' + base.library : ''}) · ${base.duration_sec}s · ${base.notes} notes. Writes only a temporary WAV.`);
 }
 
+async function ensureBase(tier) {
+  const key = `${state.seed.file}|${tier}`;
+  if (state.baseCache.has(key)) return state.baseCache.get(key);
+  if (state.mode === 'hosted') {
+    if (!state.score) { setStatus('this work has no offline score pack, so the base cannot be rendered here.', 'warn'); return null; }
+    const base = await localRender(state.seedObj, 'sine');
+    state.baseCache.set(key, base);
+    return base;
+  }
+  const base = await runJSON('muse_rehearse.render-base', [currentSeedPath(), '--tier', tier], tier);
+  if (!base || !base.wav) {
+    if (base) setStatus('the runner returned no base audio. Nothing was written.', 'warn');
+    return null;
+  }
+  state.baseCache.set(key, base);
+  return base;
+}
+
 async function renderRound() {
   const text = $('directive-input').value.trim();
   const problem = commentProblem(text);
   if (problem) { setStatus(problem, problem === 'enter a directive first.' ? undefined : 'warn'); return; }
-  if (!currentSeedPath()) { setStatus('pick a seeded work first.'); return; }
+  if (!state.seed) { setStatus('pick a seeded work first.'); return; }
+  if (state.mode === 'hosted' && currentTier() === 'samples') { setStatus(SAMPLES_HOSTED_MSG, 'warn'); return; }
   const tier = currentTier();
+  const seedFile = state.seed.file;
   const seedPath = currentSeedPath();
   const era = currentEra();
   setBusy(true);
-  setStatus('rendering your comment — base, then score, then coached audio…');
+  setStatus(state.mode === 'hosted'
+    ? 'rendering your comment in this browser — base, score, then coached audio…'
+    : 'rendering your comment — base, then score, then coached audio…');
   try {
-    const base = await ensureBase(tier);
-    if (!base) return;
-    const score = await runJSON('muse_rehearse.score-dry-run', [seedPath, text, '--era', era]);
-    if (!score) return;
-    const cand = await runJSON('muse_rehearse.render-dry-run',
-      [seedPath, text, '--era', era, '--tier', tier], tier);
+    let base, score, cand;
+    if (state.mode === 'hosted') {
+      try { score = localScore(state.seedObj, text, era); }
+      catch (e) { setStatus(`this comment cannot compile: ${e.message}. Nothing was rendered.`, 'warn'); return; }
+      base = await ensureBase('sine');
+      if (!base) return;
+      cand = await localRender(score.seed, 'sine');
+    } else {
+      base = await ensureBase(tier);
+      if (!base) return;
+      score = await runJSON('muse_rehearse.score-dry-run', [seedPath, text, '--era', era]);
+      if (!score) return;
+      cand = await runJSON('muse_rehearse.render-dry-run',
+        [seedPath, text, '--era', era, '--tier', tier], tier);
+    }
     if (!cand || !cand.wav) {
-      if (cand) setStatus('the runner returned no coached audio — nothing written.', 'warn');
+      if (cand) setStatus('no coached audio came back — nothing written.', 'warn');
       return;
     }
     $('players').hidden = false;
@@ -732,11 +1678,12 @@ async function renderRound() {
     const round = {
       n: state.rounds.length + 1, directive: text, kind: 'render', approved: false,
       summary: (score.summary || []).join('; ') || changedSummary(score),
-      base, candidate: cand, score, at: new Date().toISOString(),
+      base, candidate: cand, score, tier: cand.tier, baseSeedFile: seedFile,
+      candidateSeed: score.seed || null, at: new Date().toISOString(),
     };
     logRound(round);
     const differs = base.sha256 !== cand.sha256;
-    setStatus(`rendering complete — base and coached audio are ready (${tier}). ${differs ? 'The coached render differs from the base.' : 'The coached render is identical to the base — the comment changed nothing audible.'} Approve to save it, or continue coaching.`);
+    setStatus(`rendering complete — base and coached audio are ready (${cand.tier}). ${differs ? 'The coached render differs from the base.' : 'The coached render is identical to the base — the comment changed nothing audible.'} ${state.mode === 'hosted' ? 'Approve saves it in this browser; Continue keeps coaching without saving.' : 'Approve to save it, or continue coaching.'}`);
   } finally {
     setBusy(false);
   }
@@ -756,7 +1703,8 @@ function addRevisionOption(revisionPath) {
   opt.textContent = `${file} (just approved)`;
   sel.appendChild(opt);
   sel.value = file;
-  state.seed = { work_id: file.replace(/\.[^.]*$/, '').replace(/\.v\d+$/, ''), file };
+  state.seed = { work_id: state.workKey, file };
+  state.seedObj = seedObjectFor(file);
   updateScorePanel();
 }
 
@@ -769,6 +1717,7 @@ async function approveRound() {
   if (!state.seed) { setStatus('pick a seeded work first.'); return; }
   const slug = rehearseSlug(round.directive);
   if (!slug) { setStatus('this comment has no usable filename — add a word to it.', 'warn'); return; }
+  if (state.mode === 'hosted') { approveHosted(round, slug); return; }
   setBusy(true);
   setStatus('approving — writing the comment and its revision to the repository…');
   try {
@@ -782,6 +1731,7 @@ async function approveRound() {
     const directivePath = (out.match(/directive:\s*(\S+)/) || [])[1] || '';
     const revisionPath = (out.match(/revision:\s*(\S+)/) || [])[1] || '';
     round.approved = true;
+    round.storage = 'repository';
     round.directivePath = directivePath;
     round.revisionPath = revisionPath;
     renderSession();
@@ -792,6 +1742,43 @@ async function approveRound() {
   } finally {
     setBusy(false);
   }
+}
+
+function approveHosted(round, slug) {
+  const workId = state.workKey;
+  const doc = hostedDoc(workId);
+  const n = (doc.revisions || []).length + 1;
+  const file = `${workId}.hosted.${n}.seed.yaml`;
+  const revision = {
+    file,
+    label: `round ${round.n} — ${round.directive}`,
+    directive: round.directive,
+    slug,
+    base: round.baseSeedFile || (state.seed && state.seed.file) || '',
+    approved_at: new Date().toISOString(),
+    tier: round.tier || 'sine',
+    summary: round.summary || '',
+    seed: round.candidateSeed,
+  };
+  round.approved = true;
+  round.storage = 'browser';
+  round.revisionPath = file;
+  doc.revisions = (doc.revisions || []).concat([revision]);
+  doc.last_approved = file;
+  doc.rounds = state.rounds.map(compactRound);
+  if (!saveHostedDoc(workId, doc)) {
+    round.approved = false;
+    round.storage = '';
+    round.revisionPath = '';
+    renderSession();
+    setStatus('this browser refused to store the approval (storage full or blocked) — nothing was saved.', 'warn');
+    return;
+  }
+  state.hosted = doc;
+  renderSession();
+  fillSeedPicker();
+  $('decision').hidden = true;
+  setStatus(`approved — saved “${round.directive}” and its compiled revision as ${file} in this browser. Nothing was written to the repository; Export session JSON to keep a copy. ${file} is now the seed for the next round.`);
 }
 
 function continueCoaching() {
@@ -929,19 +1916,23 @@ function stopListening() {
 // --- wiring ---
 
 function wireControls() {
-  $('work-select').addEventListener('change', () => {
+  $('work-select').addEventListener('change', async () => {
     const file = $('work-select').value;
     state.work = state.works.find(w => w.file === file) || null;
+    await loadWorkData();
     fillSeedPicker();
     updateScorePanel();
-    renderStudy();
+    renderSession();
+    await renderStudy();
     setStatus(state.seed
       ? `opened ${workKeyOf(file)} — ${state.work.notes} notes, ${state.work.parts} parts. Comment on the seed when you are ready.`
       : `opened ${workKeyOf(file)} — this work has no seed revisions yet, so there is nothing to coach.`);
   });
   $('seed-select').addEventListener('change', () => {
     const file = $('seed-select').value;
-    state.seed = file ? { work_id: state.work ? workKeyOf(state.work.file) : '', file } : null;
+    state.seed = file ? { work_id: state.workKey, file } : null;
+    state.seedObj = seedObjectFor(file);
+    state.baseCache.clear();
     updateCoachingAvailability();
     updateScorePanel();
     renderStudy();
@@ -950,6 +1941,7 @@ function wireControls() {
     setStatus(`era budget: ${currentEra()} — bounds how far a comment may move tempo, dynamics and rubato.`);
   });
   $('listen-tier').addEventListener('change', () => {
+    if (state.mode === 'hosted' && currentTier() === 'samples') { setStatus(SAMPLES_HOSTED_MSG, 'warn'); return; }
     setStatus(currentTier() === 'samples'
       ? 'tier: samples — higher quality; needs the sample library set up on the runner.'
       : 'tier: sine — instant stand-in, needs no setup.');
@@ -978,7 +1970,9 @@ function wireControls() {
       seed: state.seed ? state.seed.file : null,
       era: currentEra(),
       tier: currentTier(),
-      attempts: state.rounds,
+      mode: state.mode,
+      storage: state.mode === 'hosted' ? 'browser (localStorage)' : 'repository',
+      attempts: state.rounds.map(compactRound),
     }, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -988,10 +1982,58 @@ function wireControls() {
   });
 }
 
+// --- mode: runner (repo writes) vs static host (browser writes) ---
+
+// The host declares itself, so the page never probes /api: the runner adds
+// <meta name="muse-runner-url"> to the HTML it serves, and a static host
+// serves the file unmarked. No runner → the browser is the whole backend.
+function runnerConfigured() {
+  const meta = document.querySelector('meta[name="muse-runner-url"]');
+  const params = new URLSearchParams(location.search);
+  return params.has('runner') || !!window.MUSE_RUNNER_URL || meta !== null;
+}
+
+function applyMode() {
+  const hosted = state.mode === 'hosted';
+  $('mode-note').textContent = hosted
+    ? 'no Python runner on this host — comments compile and render in your browser; Approve saves in this browser, not the repo'
+    : 'runner connected — Approve writes the comment and its revision to the repository';
+  const commit = $('commit-btn');
+  commit.textContent = hosted ? 'Approve (save in this browser)' : 'Approve (Commit)';
+  commit.setAttribute('data-tip', hosted
+    ? 'Approve: saves this comment and its compiled revision in this browser (localStorage), so a reload keeps it. Nothing is written to the repository — there is no runner on this host.'
+    : 'Approve (Commit): saves this comment and its compiled revision to the repository. This is the only button on this page that writes to the repo.');
+  $('decision-note').textContent = hosted
+    ? 'Two ways on. Approve saves this comment and its revision in this browser — nothing goes to the repository. Continue coaching keeps this round as not approved, clears the box and leaves the base seed alone, so the next comment is a fresh alternative.'
+    : 'Two ways on. Approve saves this comment and its revision to the repository. Continue coaching keeps this round as not approved, clears the box and leaves the base seed alone, so the next comment is a fresh alternative.';
+  const samples = $('listen-tier').querySelector('option[value="samples"]');
+  if (samples) samples.textContent = hosted ? 'samples (needs the runner)' : 'samples (quality)';
+  $('listen-tier').setAttribute('data-tip', hosted
+    ? 'Render tier: sine is the instant stand-in and the only tier this static page can render — it needs no setup and no key. Samples needs the Python runner and its sample library.'
+    : 'Render tier: sine is the instant stand-in that needs no setup; samples uses the sampled instrument library and needs the sample root configured on the runner.');
+  $('render-btn').setAttribute('data-tip', hosted
+    ? 'Render coaching: compiles your comment in this browser, renders the base and the coached version as sine audio, scores the change and plays both back. Writes nothing — not the repo, not this browser.'
+    : 'Render coaching: renders the base and the coached version, scores the change, and plays both back. Writes only temporary WAVs, not the repo.');
+  $('base-play-btn').setAttribute('data-tip', hosted
+    ? 'Play base: renders the selected seed with no comment and plays it, right here in the browser. Writes nothing.'
+    : 'Play base: renders the selected seed with no comment and plays it. Writes only a temporary WAV, not the repo.');
+  $('listen-btn').setAttribute('data-tip', hosted
+    ? 'Listen: compiles your comment and plays the coached sine audio in this browser. Writes nothing.'
+    : 'Listen: renders your comment as audio. Writes only a temporary WAV, not the repo.');
+  $('dry-run-btn').setAttribute('data-tip', hosted
+    ? 'Dry run: shows which seed parameters your comment turns, compiled in this browser. Writes nothing.'
+    : 'Dry run: shows which seed parameters your comment turns, without audio or probes. Writes nothing.');
+  $('score-btn').setAttribute('data-tip', hosted
+    ? 'Score: compares the probes for the base and the coached seed — budget fit, assertions, coverage, the gate — computed in this browser. Writes nothing.'
+    : 'Score: compares the probes for the base and the coached seed — budget fit, assertions, coverage, the gate. Writes nothing.');
+}
+
 async function init() {
   initTooltips();
   wireControls();
   initSpeech();
+  state.mode = runnerConfigured() ? 'runner' : 'hosted';
+  applyMode();
   $('score-image').addEventListener('error', () => {
     const img = $('score-image');
     const fallback = $('score-fallback');
@@ -1003,13 +2045,16 @@ async function init() {
       : 'The piano-roll image could not be loaded.';
   });
 
-  const [seedsDoc, worksDoc] = await Promise.all([
-    loadJSON('data/seeds/index.json'),
+  const [worksDoc, erasDoc, seedsDoc, scoresDoc] = await Promise.all([
     loadJSON('data/works.json'),
+    loadJSON('data/eras.json'),
+    loadJSON('data/seeds/index.json'),
+    loadJSON('data/scores/index.json'),
   ]);
-  state.seeds = (seedsDoc && seedsDoc.seeds) || [];
+  state.eras = erasDoc || { compile: {}, probes: {} };
+  state.scoreIndex = (scoresDoc && scoresDoc.works) || [];
   state.works = (worksDoc && worksDoc.works) || [];
-  for (const entry of state.seeds) {
+  for (const entry of ((seedsDoc && seedsDoc.seeds) || [])) {
     const list = state.seedByWork.get(entry.work_id) || [];
     list.push(entry);
     state.seedByWork.set(entry.work_id, list);
@@ -1018,11 +2063,13 @@ async function init() {
     setStatus('the work index could not be loaded — the score panel stays empty.', 'warn');
   }
   fillWorkPicker();
+  await loadWorkData();
   fillSeedPicker();
   updateScorePanel();
+  renderSession();
   await renderStudy();
   if (state.seed) {
-    setStatus(`opened ${workKeyOf(state.work.file)} — ${state.work.notes} notes, ${state.work.parts} parts. Play base to hear the seed, then comment on it.`);
+    setStatus(`opened ${workKeyOf(state.work.file)} — ${state.work.notes} notes, ${state.work.parts} parts. Play base to hear the seed, then comment on it.${state.mode === 'hosted' ? ' This page has no runner: everything renders in your browser and Approve saves here.' : ''}`);
   }
 }
 

@@ -1,0 +1,565 @@
+"""Coaching console on a static host — no Python runner, no key.
+
+The hosted workbench (Cloudflare Worker over R2) serves `docs/` as plain
+files: there is no `/api/run`, so `test_workbench_coach_console.py` cannot
+cover it. This file serves `docs/` with a plain HTTP server and proves the
+whole loop still works there: the page compiles the directive, scores it,
+synthesises base and coached sine audio in the browser, and saves an
+approval to localStorage — with no runner, no sample library and no key.
+
+It also pins parity: the in-page engine must produce the same compiled
+revision, the same conductor sentence and (within float32 tolerance) the same
+WAV samples as `tools/muse_rehearse` + `tools/muse_audio` + `tools/muse_render`.
+
+Coverage:
+  1. the page loads with no /api request and the score panel works
+  2. Play base renders sine audio in the browser (a real 44.1 kHz WAV)
+  3. a typed comment renders base + coached audio, the difference is explained
+     and the candidate really differs from the base
+  4. speech fills the box and is what gets rendered; an unsupported browser
+     explains itself
+  5. Approve saves in this browser and survives a reload
+  6. Continue coaching writes nothing and a second comment renders
+  7. the samples tier says what it needs instead of failing silently
+  8. an invalid comment is rejected with no request at all
+  9. every control has a real hover/focus tooltip inside the viewport
+ 10. the in-page engine matches the Python compiler, scorer and renderer
+"""
+
+import json
+import os
+import struct
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
+
+from qa_frontend.harness import PageSession, serve_static  # noqa: E402
+
+REPO = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+DOCS = os.path.join(REPO, "docs")
+PAGE = "/workbench/coach.html"
+DIRECTIVE = "phrase: quieter at bar 8"
+SECOND = "rebalance: bring P4 up at bar 5"
+STORAGE_KEY = "rubato.coach.v1.bwv227.1"
+
+SPEECH_STUB = """
+window.SpeechRecognition = class {
+  constructor() { this.onresult = null; this.onend = null; this.onerror = null; }
+  start() {
+    setTimeout(() => {
+      const result = [{ transcript: 'phrase: quieter at bar 8' }];
+      result.isFinal = true;
+      this.onresult({ resultIndex: 0, results: [result] });
+      if (this.onend) this.onend();
+    }, 10);
+  }
+  stop() { if (this.onend) this.onend(); }
+};
+window.webkitSpeechRecognition = window.SpeechRecognition;
+"""
+
+NO_SPEECH = """
+Object.defineProperty(window, 'webkitSpeechRecognition', { value: undefined, configurable: true });
+Object.defineProperty(window, 'SpeechRecognition', { value: undefined, configurable: true });
+"""
+
+
+@pytest.fixture(scope="module")
+def site():
+    """docs/ over plain HTTP: no /api, no runner, nothing to fall back to."""
+    with serve_static(DOCS) as served:
+        yield served
+
+
+@pytest.fixture(scope="module")
+def session():
+    with PageSession() as ps:
+        yield ps
+
+
+# --- helpers ---
+
+class Opened:
+    def __init__(self, ctx, page, errors, requests):
+        self.ctx = ctx
+        self.page = page
+        self.errors = errors
+        self.requests = requests
+
+    def close(self):
+        self.ctx.close()
+
+    def api_requests(self):
+        return [u for u in self.requests if "/api/" in u]
+
+
+def _open(session, site, init_script=None):
+    """A fresh context (so localStorage is isolated), page loaded, score up."""
+    ctx = session.browser.new_context()
+    page = ctx.new_page()
+    errors, requests = [], []
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("request", lambda r: requests.append(r.url))
+    if init_script:
+        page.add_init_script(init_script)
+    page.goto(site.url + PAGE, wait_until="networkidle")
+    page.wait_for_function(
+        "document.getElementById('score-image').naturalWidth > 0", timeout=20000)
+    page.wait_for_function(
+        "!document.getElementById('render-btn').disabled", timeout=20000)
+    return Opened(ctx, page, errors, requests)
+
+
+def _render(page, text=None):
+    if text is not None:
+        page.fill("#directive-input", text)
+    page.click("#render-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('rendering complete')",
+        timeout=120000)
+    page.wait_for_function(
+        "document.getElementById('coach-audio').getAttribute('src')", timeout=20000)
+
+
+WAV_SIGNATURE = """async (url) => {
+  const buf = new Uint8Array(await (await fetch(url)).arrayBuffer());
+  const dv = new DataView(buf.buffer);
+  const n = (buf.length - 44) / 2;
+  let sumAbs = 0, hash = 0;
+  for (let i = 0; i < buf.length; i++) hash = (Math.imul(hash, 31) + buf[i]) | 0;
+  for (let i = 0; i < n; i++) sumAbs += Math.abs(dv.getInt16(44 + i * 2, true));
+  const step = 997, sample = [];
+  for (let i = 0; i < n; i += step) sample.push(dv.getInt16(44 + i * 2, true));
+  return {
+    len: buf.length,
+    riff: String.fromCharCode(buf[0], buf[1], buf[2], buf[3]),
+    channels: dv.getUint16(22, true),
+    rate: dv.getUint32(24, true),
+    bits: dv.getUint16(34, true),
+    n, sumAbs, hash, sample,
+  };
+}"""
+
+
+def _wav(page, url):
+    return page.evaluate(WAV_SIGNATURE, url)
+
+
+# --- 1. the page loads on a static host ---
+
+def test_static_page_loads_with_no_runner_and_shows_the_score(site, session):
+    o = _open(session, site)
+    page = o.page
+    assert page.evaluate("document.getElementById('score-image').naturalWidth") > 0
+    assert "bach_bwv227.1.png" in page.locator("#score-image").get_attribute("src")
+    caption = page.locator("#score-caption").inner_text()
+    assert "279 notes" in caption and "4 parts" in caption
+
+    mode = page.locator("#mode-note").inner_text().lower()
+    assert "no python runner" in mode and "browser" in mode, mode
+    assert "this browser" in page.locator("#commit-btn").get_attribute("data-tip")
+
+    assert page.locator("#render-btn").is_enabled()
+    assert page.locator("#base-play-btn").is_enabled()
+    assert not o.api_requests(), f"the static page called the API: {o.api_requests()}"
+    assert not o.errors, o.errors
+    o.close()
+
+
+# --- 2. hear the base with no key ---
+
+def test_play_base_renders_sine_audio_in_the_browser(site, session):
+    o = _open(session, site)
+    page = o.page
+    page.click("#base-play-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('base ready')",
+        timeout=60000)
+    src = page.locator("#base-audio").get_attribute("src")
+    assert src.startswith("blob:"), f"base audio is not a browser render: {src}"
+    sig = _wav(page, src)
+    assert sig["riff"] == "RIFF" and sig["len"] > 100000
+    assert sig["rate"] == 44100 and sig["channels"] == 1 and sig["bits"] == 16
+    assert "base" in page.locator("#coach-status").inner_text().lower()
+    assert not o.api_requests(), o.api_requests()
+    assert not o.errors, o.errors
+    o.close()
+
+
+# --- 3. comment by text, get a rendering back ---
+
+def test_typed_comment_renders_base_and_coached_with_a_change_summary(site, session):
+    o = _open(session, site)
+    page = o.page
+    _render(page, DIRECTIVE)
+
+    status = page.locator("#coach-status").inner_text().lower()
+    assert "complete" in status and "differs" in status, status
+
+    summary = page.locator("#coach-summary").inner_text()
+    assert "What changed" in summary
+    assert "bar 8" in summary, summary
+    assert "different" in summary.lower(), "the base/coached difference is not stated"
+    preview = page.locator("#coach-preview").inner_text()
+    assert "coverage" in preview and "gate" in preview
+
+    base_src = page.locator("#base-audio").get_attribute("src")
+    coach_src = page.locator("#coach-audio").get_attribute("src")
+    assert base_src.startswith("blob:") and coach_src.startswith("blob:")
+    assert base_src != coach_src
+    base, coach = _wav(page, base_src), _wav(page, coach_src)
+    assert base["riff"] == "RIFF" and coach["riff"] == "RIFF"
+    assert abs(base["len"] - coach["len"]) < base["len"] * 0.1, (
+        "a phrase dip should stretch the render a little, not rewrite it")
+    assert base["hash"] != coach["hash"], (
+        "the coached WAV is byte-identical to the base — the directive is not audible")
+    assert base["sample"] != coach["sample"]
+
+    rows = page.locator("#session-log .sess-row")
+    assert rows.count() == 1 and "not approved" in rows.first.inner_text()
+    assert not o.api_requests(), o.api_requests()
+    assert not o.errors, o.errors
+    o.close()
+
+
+# --- 4. comment by speech ---
+
+def test_speech_transcript_fills_the_box_and_is_what_renders(site, session):
+    o = _open(session, site, init_script=SPEECH_STUB)
+    page = o.page
+    page.click("#speak-btn")
+    page.wait_for_function(
+        "document.getElementById('directive-input').value.includes('quieter at bar 8')",
+        timeout=15000)
+    assert page.locator("#directive-input").input_value() == DIRECTIVE
+    _render(page)  # render exactly what speech put in the box
+    assert DIRECTIVE in page.locator("#coach-summary").inner_text()
+    assert DIRECTIVE in page.locator("#session-log .sess-row").first.inner_text()
+    assert not o.api_requests(), o.api_requests()
+    assert not o.errors, o.errors
+    o.close()
+
+
+def test_unsupported_browser_explains_speech_and_still_types(site, session):
+    o = _open(session, site, init_script=NO_SPEECH)
+    page = o.page
+    assert page.locator("#speak-btn").is_disabled()
+    hint = page.locator("#speech-hint").inner_text().lower()
+    assert "chrome" in hint and "typing" in hint, hint
+    assert "speech" in page.locator("#speak-btn").get_attribute("data-tip").lower()
+    page.fill("#directive-input", DIRECTIVE)
+    assert page.locator("#directive-input").input_value() == DIRECTIVE
+    assert not o.errors, o.errors
+    o.close()
+
+
+# --- 5. approve on a static host ---
+
+def test_approve_saves_in_this_browser_and_survives_a_reload(site, session):
+    o = _open(session, site)
+    page = o.page
+    _render(page, DIRECTIVE)
+    page.click("#commit-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('approved')",
+        timeout=20000)
+    status = page.locator("#coach-status").inner_text().lower()
+    assert "this browser" in status and "not" in status and "repository" in status, status
+    assert "bwv227.1.hosted.1.seed.yaml" in page.locator("#coach-status").inner_text()
+
+    stored = page.evaluate(f"JSON.parse(localStorage.getItem({STORAGE_KEY!r}))")
+    assert stored["revisions"][0]["directive"] == DIRECTIVE
+    assert stored["revisions"][0]["seed"]["params"], "the compiled revision was not saved"
+    assert stored["rounds"][0]["approved"] is True
+
+    options = page.locator("#seed-select option").all_inner_texts()
+    assert any("bwv227.1.hosted.1.seed.yaml" in o_ for o_ in options), options
+    assert page.locator("#seed-select").input_value() == "bwv227.1.hosted.1.seed.yaml"
+    assert "approved" in page.locator("#session-log .sess-row .tag").first.inner_text()
+
+    page.reload(wait_until="networkidle")
+    page.wait_for_function(
+        "!document.getElementById('render-btn').disabled", timeout=20000)
+    options = page.locator("#seed-select option").all_inner_texts()
+    assert any("bwv227.1.hosted.1.seed.yaml" in o_ for o_ in options), options
+    assert page.locator("#seed-select").input_value() == "bwv227.1.hosted.1.seed.yaml"
+    assert "approved" in page.locator("#session-log .sess-row .tag").first.inner_text()
+    assert not o.api_requests(), o.api_requests()
+    assert not o.errors, o.errors
+    o.close()
+
+
+# --- 6. continue coaching ---
+
+def test_continue_coaching_writes_nothing_and_a_second_comment_renders(site, session):
+    o = _open(session, site)
+    page = o.page
+    _render(page, DIRECTIVE)
+    assert page.evaluate(f"localStorage.getItem({STORAGE_KEY!r})") is None
+
+    page.click("#continue-btn")
+    page.wait_for_timeout(400)
+    assert page.evaluate(f"localStorage.getItem({STORAGE_KEY!r})") is None, (
+        "Continue coaching wrote the approval state")
+    assert page.locator("#directive-input").input_value() == ""
+    assert page.evaluate("document.activeElement.id") == "directive-input"
+    status = page.locator("#coach-status").inner_text().lower()
+    assert "continuing" in status and "nothing written" in status
+    rows = page.locator("#session-log .sess-row")
+    assert rows.count() == 1 and "not approved" in rows.first.inner_text()
+
+    _render(page, SECOND)
+    assert page.locator("#session-log .sess-row").count() == 2
+    assert "not approved" in page.locator("#session-log .sess-row").nth(1).inner_text()
+    assert not o.api_requests(), o.api_requests()
+    assert not o.errors, o.errors
+    o.close()
+
+
+# --- 7. the samples tier on a static host ---
+
+def test_samples_tier_on_a_static_host_says_what_it_needs(site, session):
+    o = _open(session, site)
+    page = o.page
+    page.select_option("#listen-tier", "samples")
+    page.fill("#directive-input", DIRECTIVE)
+    page.click("#render-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('samples tier')",
+        timeout=20000)
+    status = page.locator("#coach-status").inner_text().lower()
+    assert "runner" in status and "sine" in status, status
+    assert "warn" in (page.locator("#coach-status").get_attribute("class") or "")
+    assert page.locator("#session-log .sess-row").count() == 0, "nothing should have rendered"
+    assert not o.api_requests(), o.api_requests()
+    assert not o.errors, o.errors
+    o.close()
+
+
+# --- 8. invalid comments ---
+
+def test_invalid_comment_is_rejected_without_any_request(site, session):
+    o = _open(session, site)
+    page = o.page
+    before = len(o.requests)
+    page.fill("#directive-input", "   ")
+    page.click("#render-btn")
+    assert "enter a directive first" in page.locator("#coach-status").inner_text()
+
+    page.fill("#directive-input", "wobble: sideways")
+    page.click("#render-btn")
+    status = page.locator("#coach-status").inner_text()
+    assert "wobble" in status and "not one of the five verbs" in status, status
+
+    # A comment the compiler rejects (bar out of range) is also stopped in the
+    # page: the engine's own message, no request, nothing rendered.
+    page.fill("#directive-input", "phrase: at bar 99")
+    page.click("#render-btn")
+    status = page.locator("#coach-status").inner_text()
+    assert "cannot compile" in status and "bar 99" in status, status
+    assert len(o.requests) == before, f"an invalid comment made a request: {o.requests[before:]}"
+    assert page.locator("#session-log .sess-row").count() == 0
+    assert not o.errors, o.errors
+    o.close()
+
+
+# --- 9. tooltips ---
+
+TOOLTIP_CONTROLS = [
+    "#work-select", "#seed-select", "#era-select", "#directive-input", "#speak-btn",
+    "#render-btn", "#dry-run-btn", "#score-btn", "#listen-btn", "#listen-tier",
+    "#discard-btn", "#base-play-btn", "#compare-btn", "#commit-btn", "#continue-btn",
+    "#base-audio", "#coach-audio", "#score-figure", "#export-btn", "#clear-btn",
+    "#session-log .sess-row",
+]
+
+
+def test_every_control_has_a_real_tooltip_inside_the_viewport(site, session):
+    o = _open(session, site)
+    page = o.page
+    _render(page, DIRECTIVE)
+
+    tip = page.locator("#tooltip")
+    vw, vh = page.evaluate("window.innerWidth"), page.evaluate("window.innerHeight")
+    for sel in TOOLTIP_CONTROLS:
+        control = page.locator(sel).first
+        page.mouse.move(0, 0)
+        page.wait_for_timeout(60)
+        assert not tip.is_visible(), f"{sel}: the previous tooltip never hid"
+        control.scroll_into_view_if_needed()
+        control.hover()
+        page.wait_for_timeout(120)
+        assert tip.is_visible(), f"{sel}: no tooltip on hover"
+        text = tip.inner_text().strip()
+        assert len(text) > 20, f"{sel}: tooltip is not meaningful: {text!r}"
+        assert text == (control.get_attribute("data-tip") or "").strip(), (
+            f"{sel}: the visible tooltip is not this control's text: {text!r}")
+        assert text.lower() != control.inner_text().strip().lower(), (
+            f"{sel}: tooltip only repeats the label")
+        box = tip.bounding_box()
+        assert box, f"{sel}: tooltip has no bounding box"
+        assert box["x"] >= 0 and box["y"] >= 0, f"{sel}: tooltip starts off-screen {box}"
+        assert box["x"] + box["width"] <= vw + 0.5, f"{sel}: tooltip clipped right {box}"
+        assert box["y"] + box["height"] <= vh + 0.5, f"{sel}: tooltip clipped bottom {box}"
+
+    page.evaluate("document.body.setAttribute('tabindex', '-1'); document.body.focus();")
+    focused = None
+    for _ in range(20):
+        page.keyboard.press("Tab")
+        focused = page.evaluate(
+            "(() => { const el = document.activeElement;"
+            " return el ? {id: el.id, tip: el.getAttribute('data-tip')} : null; })()")
+        if focused and focused.get("tip"):
+            break
+    assert focused and focused.get("tip"), "no keyboard-focusable control carries a tooltip"
+    page.wait_for_timeout(120)
+    assert tip.is_visible(), f"tooltip did not appear on keyboard focus ({focused})"
+    assert tip.inner_text().strip(), "tooltip empty on keyboard focus"
+    assert not o.errors, o.errors
+    o.close()
+
+
+# --- 10. parity with the Python path ---
+
+PARITY_DIRECTIVES = [
+    "rebalance: bring P4 up at bar 5",
+    "rebalance: quieter celli 20%",
+    "phrase: quieter at bar 8",
+    "tempo_arch: wider 15%",
+    "tempo_arch: settle",
+    "rubato: more",
+    "rubato: less 25%",
+    "hold",
+    "faster: bring P4 up",
+    "rebalance: phrase at bar 2",
+    "rebalance: bring P9 up",
+    "phrase: at bar 99",
+]
+
+
+def _python_side():
+    """Compile every parity directive, and render base + rubato, with Python."""
+    sys.path.insert(0, os.path.join(REPO, "tools"))
+    sys.path.insert(0, os.path.join(REPO, "tools", "ir"))
+    import tempfile
+
+    from muse_ir import load as load_work
+    from muse_seed import load_seed
+    from muse_rehearse import DirectiveError, parse_directive
+    from muse_rehearse.rehearse import compile_directive, describe_directive
+    from muse_audio.audio import render_seed
+
+    seed = load_seed(open(os.path.join(REPO, "seeds", "bwv227.1.seed.yaml")).read(),
+                     fmt="yaml")
+    work = load_work(os.path.join(REPO, seed.provenance["source"]))
+    out = {}
+    for text in PARITY_DIRECTIVES:
+        try:
+            d = parse_directive(text, seed, work)
+            cand = compile_directive(d, seed, "baroque", work)
+            out[text] = {
+                "ok": True,
+                "summary": describe_directive(d, work),
+                "candidate": {"params": cand.params,
+                              "variation_points": cand.variation_points,
+                              "assertions": cand.assertions},
+            }
+        except DirectiveError as e:
+            out[text] = {"ok": False, "error": str(e)}
+
+    tmp = tempfile.mkdtemp()
+    wavs = {}
+    rubato = compile_directive(parse_directive("rubato: more", seed, work), seed,
+                               "baroque", work)
+    for name, s in (("base", seed), ("rubato", rubato)):
+        path = os.path.join(tmp, name + ".wav")
+        duration, notes, digest, _lib = render_seed(work, s, path, tier="sine")
+        with open(path, "rb") as fh:
+            raw = fh.read()
+        wavs[name] = {"duration_sec": duration, "notes": notes, "sha256": digest,
+                      "sig": _signature(raw)}
+    return out, wavs
+
+
+def _signature(raw):
+    """The same compact view the page reports, from WAV bytes."""
+    n = (len(raw) - 44) // 2
+    samples = struct.unpack("<%dh" % n, raw[44:])
+    total = sum(abs(v) for v in samples)
+    h = 0
+    for b in raw:
+        h = ((h * 31) + b) & 0xFFFFFFFF
+    if h >= 2 ** 31:
+        h -= 2 ** 32
+    return {"len": len(raw), "n": n, "sumAbs": total, "hash": h,
+            "sample": list(samples[::997])}
+
+
+JS_SIDE = """async (directives) => {
+  const score = await (await fetch('data/scores/bwv227.1.score.json')).json();
+  const seeds = await (await fetch('data/seeds/bwv227.1.seeds.json')).json();
+  const eras = await (await fetch('data/eras.json')).json();
+  const seed = Object.assign({ work_id: 'bwv227.1' },
+    seeds.revisions.find((r) => r.file === 'bwv227.1.seed.yaml'));
+  const out = {};
+  for (const text of directives) {
+    try {
+      const d = CoachEngine.parseDirective(text, seed, score);
+      const cand = CoachEngine.compileDirective(d, seed, 'baroque', score, eras);
+      out[text] = {
+        ok: true,
+        summary: CoachEngine.describeDirective(d, score),
+        candidate: { params: cand.params, variation_points: cand.variation_points,
+                     assertions: cand.assertions },
+      };
+    } catch (e) {
+      out[text] = { ok: false, error: e.message };
+    }
+  }
+  const rubato = CoachEngine.compileDirective(
+    CoachEngine.parseDirective('rubato: more', seed, score), seed, 'baroque', score, eras);
+  const wavs = {};
+  for (const [name, s] of [['base', seed], ['rubato', rubato]]) {
+    const r = CoachEngine.renderSeed(s, score);
+    const bytes = CoachEngine.wavBytes(r.samples, r.sample_rate);
+    let sumAbs = 0, hash = 0;
+    for (let i = 0; i < bytes.length; i++) hash = (Math.imul(hash, 31) + bytes[i]) | 0;
+    for (let i = 0; i < r.samples.length; i++) sumAbs += Math.abs(r.samples[i]);
+    const sample = [];
+    for (let i = 0; i < r.samples.length; i += 997) sample.push(r.samples[i]);
+    wavs[name] = { duration_sec: r.duration_sec, notes: r.notes, sig:
+      { len: bytes.length, n: r.samples.length, sumAbs, hash, sample } };
+  }
+  return { directives: out, wavs };
+}"""
+
+
+def test_the_page_engine_matches_the_python_compiler_scorer_and_renderer(site, session):
+    o = _open(session, site)
+    js = o.page.evaluate(JS_SIDE, PARITY_DIRECTIVES)
+    o.close()
+    py, py_wavs = _python_side()
+
+    for text in PARITY_DIRECTIVES:
+        p, j = py[text], js["directives"][text]
+        assert p["ok"] == j["ok"], f"{text!r}: ok differs ({p} vs {j})"
+        if p["ok"]:
+            assert p["summary"] == j["summary"], f"{text!r}: summary differs"
+            assert p["candidate"] == j["candidate"], f"{text!r}: compiled revision differs"
+        else:
+            assert p["error"] == j["error"], f"{text!r}: rejection message differs"
+
+    for name in ("base", "rubato"):
+        p, j = py_wavs[name], js["wavs"][name]
+        assert p["duration_sec"] == j["duration_sec"], f"{name}: duration differs"
+        assert p["notes"] == j["notes"], f"{name}: note count differs"
+        assert p["sig"]["len"] == j["sig"]["len"], f"{name}: WAV length differs"
+        assert p["sig"]["n"] == j["sig"]["n"]
+        # float32 (numpy) vs float64 (JS) sampling: same shape, sub-LSB drift.
+        assert abs(p["sig"]["sumAbs"] - j["sig"]["sumAbs"]) <= p["sig"]["n"] * 0.01, (
+            f"{name}: total amplitude drifted")
+        drift = max(abs(a - b) for a, b in zip(p["sig"]["sample"], j["sig"]["sample"]))
+        assert drift <= 16, f"{name}: sample parity broke (max drift {drift}/32767)"

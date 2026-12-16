@@ -1,0 +1,359 @@
+{
+ "revisions": [
+  {
+   "assertions": {
+    "register": {
+     "max": "C4",
+     "min": "C2",
+     "part": "P4"
+    },
+    "tempo_bounds": {
+     "max_bpm": 130,
+     "min_bpm": 60
+    }
+   },
+   "file": "bwv227.1.seed.yaml",
+   "format_version": "0.1",
+   "params": {
+    "density": {
+     "max_notes_per_beat": 4,
+     "min_notes_per_beat": 0.5
+    },
+    "energy": {
+     "level": 0.5,
+     "shape": "arch"
+    },
+    "tempo": {
+     "default_bpm": 96,
+     "max_bpm": 129,
+     "min_bpm": 62
+    },
+    "variation": {
+     "level": 1,
+     "points": []
+    }
+   },
+   "philosophy": {
+    "articulation_stance": [
+     "sing the chorale",
+     "breathe at phrase ends"
+    ],
+    "dynamic_philosophy": [
+     "terraced",
+     "dramatic"
+    ],
+    "provenance": {
+     "ai_assisted": true,
+     "author": "openhands-agent"
+    },
+    "tempo_philosophy": [
+     "flexible",
+     "architectural"
+    ]
+   },
+   "provenance": {
+    "ai_assisted": true,
+    "author": "openhands-agent",
+    "source": "corpus/bach/bwv227.1.mxl"
+   },
+   "title": "Bach BWV227.1 \u2014 seed example",
+   "variation_points": []
+  },
+  {
+   "assertions": {
+    "register": {
+     "max": "C4",
+     "min": "C2",
+     "part": "P4"
+    },
+    "tempo_bounds": {
+     "max_bpm": 130,
+     "min_bpm": 60
+    }
+   },
+   "file": "bwv227.1.v2.seed.yaml",
+   "format_version": "0.1",
+   "params": {
+    "density": {
+     "max_notes_per_beat": 6,
+     "min_notes_per_beat": 0.5
+    },
+    "energy": {
+     "level": 0.75,
+     "shape": "arch"
+    },
+    "tempo": {
+     "default_bpm": 96,
+     "max_bpm": 120,
+     "min_bpm": 80
+    },
+    "variation": {
+     "level": 1,
+     "points": []
+    }
+   },
+   "philosophy": {
+    "articulation_stance": [
+     "sing the chorale",
+     "breathe at phrase ends"
+    ],
+    "dynamic_philosophy": [
+     "terraced",
+     "dramatic"
+    ],
+    "provenance": {
+     "ai_assisted": true,
+     "author": "openhands-agent"
+    },
+    "tempo_philosophy": [
+     "flexible",
+     "architectural"
+    ]
+   },
+   "provenance": {
+    "ai_assisted": true,
+    "author": "openhands-agent",
+    "extends": "d9f3ab3b47b98d5cd2809e2b0943be220b79eaeadd7d2c2ab063a9941cdfad79",
+    "source": "corpus/bach/bwv227.1.mxl"
+   },
+   "title": "Bach BWV227.1 \u2014 growth-target v2",
+   "variation_points": []
+  },
+  {
+   "assertions": {
+    "register": {
+     "max": "C4",
+     "min": "C2",
+     "part": "P4"
+    },
+    "tempo_bounds": {
+     "max_bpm": 130,
+     "min_bpm": 60
+    }
+   },
+   "file": "bwv227.1.v3.seed.yaml",
+   "format_version": "0.3",
+   "params": {
+    "articulation": {
+     "rubato_mean_ms": 0.0,
+     "rubato_pstdev_ms": 0.0
+    },
+    "dynamics": {
+     "mean_velocity": 64.0,
+     "velocity_pstdev": 0.0
+    },
+    "tempo": {
+     "default_bpm": 120.0,
+     "max_bpm": 120.0,
+     "min_bpm": 120.0
+    }
+   },
+   "philosophy": {},
+   "provenance": {
+    "ai_assisted": true,
+    "author": "openhands-agent",
+    "extends": "d983d9b1e822bade5106ed682e57150bdee396681777066de6e562ef426cab23",
+    "operation": "muse_distill@1",
+    "source": "corpus/bach/bwv227.1.mxl"
+   },
+   "title": "BWV 227.1 seed v3 (growth-loop iteration)",
+   "variation_points": []
+  },
+  {
+   "assertions": {
+    "register": {
+     "max": "C4",
+     "min": "C2",
+     "part": "P4"
+    },
+    "tempo_bounds": {
+     "max_bpm": 130,
+     "min_bpm": 60
+    }
+   },
+   "file": "bwv227.1.v4.seed.yaml",
+   "format_version": "0.3",
+   "params": {
+    "articulation": {
+     "rubato_mean_ms": 0.0,
+     "rubato_pstdev_ms": 0.0
+    },
+    "dynamics": {
+     "mean_velocity": 64.0,
+     "velocity_pstdev": 0.0
+    },
+    "tempo": {
+     "default_bpm": 120.0,
+     "max_bpm": 120.0,
+     "min_bpm": 120.0
+    }
+   },
+   "philosophy": {},
+   "provenance": {
+    "ai_assisted": true,
+    "author": "openhands-agent",
+    "extends": "96f35976209745a19fe2f13359f716ae331b88a44db0eaa20e4d17bdfff382b8",
+    "operation": "muse_rehearse@1",
+    "source": "corpus/bach/bwv227.1.mxl"
+   },
+   "title": "BWV 227.1 seed v3 (growth-loop iteration)",
+   "variation_points": [
+    {
+     "assertions": {},
+     "budget": 0.2,
+     "kind": "tempo_flex",
+     "region": [
+      56,
+      64
+     ]
+    }
+   ]
+  },
+  {
+   "assertions": {
+    "register": {
+     "max": "C4",
+     "min": "C2",
+     "part": "P4"
+    },
+    "tempo_bounds": {
+     "max_bpm": 130,
+     "min_bpm": 60
+    }
+   },
+   "file": "bwv227.1.v5.seed.yaml",
+   "format_version": "0.1",
+   "params": {
+    "density": {
+     "max_notes_per_beat": 4,
+     "min_notes_per_beat": 0.5
+    },
+    "energy": {
+     "level": 0.5,
+     "shape": "arch"
+    },
+    "tempo": {
+     "default_bpm": 96,
+     "max_bpm": 129,
+     "min_bpm": 62
+    },
+    "variation": {
+     "level": 1,
+     "points": []
+    }
+   },
+   "philosophy": {
+    "articulation_stance": [
+     "sing the chorale",
+     "breathe at phrase ends"
+    ],
+    "dynamic_philosophy": [
+     "terraced",
+     "dramatic"
+    ],
+    "provenance": {
+     "ai_assisted": true,
+     "author": "openhands-agent"
+    },
+    "tempo_philosophy": [
+     "flexible",
+     "architectural"
+    ]
+   },
+   "provenance": {
+    "ai_assisted": true,
+    "author": "openhands-agent",
+    "extends": "c36ee083078e1a229989400c61f17792f9c276d5703a0edc75bfa794179b9c3f",
+    "operation": "muse_rehearse@1",
+    "source": "corpus/bach/bwv227.1.mxl"
+   },
+   "title": "Bach BWV227.1 \u2014 seed example",
+   "variation_points": [
+    {
+     "assertions": {},
+     "budget": 0.2,
+     "kind": "tempo_flex",
+     "region": [
+      0,
+      152
+     ]
+    }
+   ]
+  },
+  {
+   "assertions": {
+    "register": {
+     "max": "C4",
+     "min": "C2",
+     "part": "P4"
+    },
+    "tempo_bounds": {
+     "max_bpm": 130,
+     "min_bpm": 60
+    }
+   },
+   "file": "bwv227.1.v6.seed.yaml",
+   "format_version": "0.1",
+   "params": {
+    "density": {
+     "max_notes_per_beat": 4,
+     "min_notes_per_beat": 0.5
+    },
+    "energy": {
+     "level": 0.5,
+     "shape": "arch"
+    },
+    "part_gains": {
+     "P4": 1.1
+    },
+    "tempo": {
+     "default_bpm": 96,
+     "max_bpm": 129,
+     "min_bpm": 62
+    },
+    "variation": {
+     "level": 1,
+     "points": []
+    }
+   },
+   "philosophy": {
+    "articulation_stance": [
+     "sing the chorale",
+     "breathe at phrase ends"
+    ],
+    "dynamic_philosophy": [
+     "terraced",
+     "dramatic"
+    ],
+    "provenance": {
+     "ai_assisted": true,
+     "author": "openhands-agent"
+    },
+    "tempo_philosophy": [
+     "flexible",
+     "architectural"
+    ]
+   },
+   "provenance": {
+    "ai_assisted": true,
+    "author": "openhands-agent",
+    "extends": "a1aab4cf2ecb4b45399e82749eeb5c6e740d0631c064e177e1a4d45a353fc452",
+    "operation": "muse_rehearse@1",
+    "source": "corpus/bach/bwv227.1.mxl"
+   },
+   "title": "Bach BWV227.1 \u2014 seed example",
+   "variation_points": [
+    {
+     "assertions": {},
+     "budget": 0.2,
+     "kind": "tempo_flex",
+     "region": [
+      0,
+      152
+     ]
+    }
+   ]
+  }
+ ],
+ "work_id": "bwv227.1"
+}

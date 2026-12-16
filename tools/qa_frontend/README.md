@@ -65,6 +65,18 @@ is a one-time environment cost; CI caches it). Live count:
   invalid comment makes no request at all, and the page's engine is checked
   for parity against the Python compiler, scorer and renderer
   (`test_workbench_coach_hosted.py`)
+- the console's first-run UX on that static host: one plain line saying
+  coaching runs and saves in this browser, a seven-step ordered flow whose
+  chips follow the conductor (base → write → render → listen → approve →
+  export), invalid comments that name the mistake and the fix inline with no
+  request, the approved state visible beside the seed picker and in the
+  session log and still there after a reload, no runner or Python wording
+  anywhere in the static page, no sideways scroll and no clipped control at
+  420 px, and a Tab order that follows the flow with labelled Base/Coached
+  players (`test_workbench_coach_hosted.py`)
+
+Screenshots of the page before and after that UX pass, at 1280 px and 420 px,
+are in `docs/workbench/screenshots/`.
 
 ## Mobile overflow: the shared helper
 

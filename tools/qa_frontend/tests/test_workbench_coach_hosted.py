@@ -159,8 +159,21 @@ def test_static_page_loads_with_no_runner_and_shows_the_score(site, session):
     assert "279 notes" in caption and "4 parts" in caption
 
     mode = page.locator("#mode-note").inner_text().lower()
-    assert "no python runner" in mode and "browser" in mode, mode
+    assert "runs in this browser" in mode and "saves in this browser" in mode, mode
+    assert "git" in mode, mode
+    assert "runner" not in mode and "python" not in mode, mode
     assert "this browser" in page.locator("#commit-btn").get_attribute("data-tip")
+
+    steps = page.evaluate(
+        "Array.from(document.querySelectorAll('#flow-steps li'))"
+        ".map(li => [li.dataset.step, li.textContent.trim()])")
+    assert [s[0] for s in steps] == [
+        "seed", "base", "write", "render", "listen", "approve", "export"], steps
+    assert all(label[0].isdigit() for _, label in steps), steps
+    # The page opens on step 1 done, step 2 next.
+    assert page.get_attribute("#flow-steps li[data-step='seed']", "data-state") == "done"
+    assert page.get_attribute("#flow-steps li[data-step='base']", "data-state") == "current"
+    assert page.get_attribute("#flow-steps li[data-step='base']", "aria-current") == "step"
 
     assert page.locator("#render-btn").is_enabled()
     assert page.locator("#base-play-btn").is_enabled()
@@ -331,7 +344,9 @@ def test_samples_tier_on_a_static_host_says_what_it_needs(site, session):
         "document.getElementById('coach-status').textContent.includes('samples tier')",
         timeout=20000)
     status = page.locator("#coach-status").inner_text().lower()
-    assert "runner" in status and "sine" in status, status
+    assert "sample" in status and "sine" in status, status
+    assert "not part of this page" in status, status
+    assert "runner" not in status and "python" not in status, status
     assert "warn" in (page.locator("#coach-status").get_attribute("class") or "")
     assert page.locator("#session-log .sess-row").count() == 0, "nothing should have rendered"
     assert not o.api_requests(), o.api_requests()
@@ -355,13 +370,45 @@ def test_invalid_comment_is_rejected_without_any_request(site, session):
     assert "wobble" in status and "not one of the five verbs" in status, status
 
     # A comment the compiler rejects (bar out of range) is also stopped in the
-    # page: the engine's own message, no request, nothing rendered.
+    # page, and the message says what to type instead.
     page.fill("#directive-input", "phrase: at bar 99")
     page.click("#render-btn")
     status = page.locator("#coach-status").inner_text()
-    assert "cannot compile" in status and "bar 99" in status, status
+    assert "Bar 99" in status and "past the end" in status and "Fix:" in status, status
+    assert "1 to 20" in status, status
     assert len(o.requests) == before, f"an invalid comment made a request: {o.requests[before:]}"
     assert page.locator("#session-log .sess-row").count() == 0
+    assert not o.errors, o.errors
+    o.close()
+
+
+def test_invalid_comment_names_the_mistake_and_clears_when_fixed(site, session):
+    o = _open(session, site)
+    page = o.page
+    before = len(o.requests)
+
+    cases = [
+        ("wobble: sideways", ["“wobble”", "not one of the five verbs", "Fix:", "rebalance"]),
+        ("rebalance: bring P9 up at bar 5", ["P9", "not a part", "Fix:", "P4"]),
+        ("rebalance: up and phrase: quieter", ["Two verbs", "rebalance", "phrase", "Fix:"]),
+    ]
+    for text, wanted in cases:
+        page.fill("#directive-input", text)
+        page.click("#render-btn")
+        error = page.locator("#directive-error")
+        assert error.is_visible(), f"{text!r} did not show an inline error"
+        message = error.inner_text()
+        for bit in wanted:
+            assert bit in message, (text, bit, message)
+        assert page.get_attribute("#directive-input", "aria-invalid") == "true"
+        assert page.locator("#coach-status").inner_text() == message
+
+    assert len(o.requests) == before, f"an invalid comment made a request: {o.requests[before:]}"
+
+    # Typing again clears the error; the box is usable immediately.
+    page.fill("#directive-input", DIRECTIVE)
+    assert page.locator("#directive-error").is_hidden()
+    assert page.get_attribute("#directive-input", "aria-invalid") == "false"
     assert not o.errors, o.errors
     o.close()
 
@@ -563,3 +610,194 @@ def test_the_page_engine_matches_the_python_compiler_scorer_and_renderer(site, s
             f"{name}: total amplitude drifted")
         drift = max(abs(a - b) for a, b in zip(p["sig"]["sample"], j["sig"]["sample"]))
         assert drift <= 16, f"{name}: sample parity broke (max drift {drift}/32767)"
+
+
+# --- 11. the ordered flow moves with the conductor ---
+
+def test_the_flow_advances_as_the_conductor_works(site, session):
+    o = _open(session, site)
+    page = o.page
+
+    def current():
+        return page.evaluate(
+            "(document.querySelector('#flow-steps li[aria-current=\"step\"]') || {})"
+            ".dataset ? document.querySelector('#flow-steps li[aria-current=\"step\"]')"
+            ".dataset.step : null")
+
+    def state_of(step):
+        return page.get_attribute(f"#flow-steps li[data-step='{step}']", "data-state")
+
+    assert current() == "base"
+
+    page.click("#base-play-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('base ready')",
+        timeout=60000)
+    assert current() == "write", "playing the base should move the flow to writing"
+    assert state_of("base") == "done"
+
+    page.fill("#directive-input", DIRECTIVE)
+    assert current() == "render", "typing a comment should point at Render"
+
+    _render(page)
+    assert current() == "listen", "a finished render should point at listening"
+    assert state_of("render") == "done"
+
+    page.click("#commit-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('approved')",
+        timeout=20000)
+    assert current() == "export", "approving should point at exporting"
+    assert state_of("approve") == "done"
+    assert not o.api_requests(), o.api_requests()
+    assert not o.errors, o.errors
+    o.close()
+
+
+# --- 12. the saved state is visible, and honest ---
+
+def test_saved_state_is_visible_beside_the_seed_and_in_the_log(site, session):
+    o = _open(session, site)
+    page = o.page
+
+    assert page.locator("#seed-badge").inner_text() == "from the seed pack"
+    assert "Nothing approved yet" in page.locator("#save-state").inner_text()
+
+    _render(page, DIRECTIVE)
+    page.click("#commit-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('approved')",
+        timeout=20000)
+
+    badge = page.locator("#seed-badge").inner_text()
+    assert "saved in this browser" in badge, badge
+    saved = page.locator("#save-state").inner_text()
+    assert "saved in this browser" in saved and "not in git" in saved, saved
+    assert "bwv227.1.hosted.1.seed.yaml" in saved, saved
+
+    row_tip = page.locator("#session-log .sess-row").first.get_attribute("data-tip")
+    assert "saved in this browser" in row_tip, row_tip
+    assert "repository" not in row_tip, row_tip
+
+    page.reload(wait_until="networkidle")
+    page.wait_for_function(
+        "!document.getElementById('render-btn').disabled", timeout=20000)
+    assert "saved in this browser" in page.locator("#seed-badge").inner_text()
+    assert "bwv227.1.hosted.1.seed.yaml" in page.locator("#save-state").inner_text()
+    assert not o.errors, o.errors
+    o.close()
+
+
+# --- 13. no runner wording on the static page ---
+
+def test_static_mode_never_mentions_a_runner(site, session):
+    o = _open(session, site)
+    page = o.page
+    text = page.evaluate("document.body.innerText").lower()
+    tips = page.evaluate(
+        "Array.from(document.querySelectorAll('[data-tip]'))"
+        ".map(e => e.getAttribute('data-tip')).join(' ')").lower()
+    labels = page.evaluate(
+        "Array.from(document.querySelectorAll('[aria-label],[aria-labelledby]'))"
+        ".map(e => [e.getAttribute('aria-label'), e.getAttribute('aria-labelledby')].join(' '))"
+        ".join(' ')").lower()
+    for where, blob in (("page text", text), ("tooltips", tips), ("labels", labels)):
+        for word in ("runner", "python", "api/run"):
+            assert word not in blob, f"{where} still mentions {word!r} on the static page"
+    assert "not on this page" in page.locator(
+        "#listen-tier option[value='samples']").inner_text()
+    o.close()
+
+
+# --- 14. a narrow window ---
+
+NARROW = 420
+
+
+def _overflow(page):
+    return page.evaluate(
+        "document.documentElement.scrollWidth - document.documentElement.clientWidth")
+
+
+def test_narrow_window_has_no_overflow_and_keeps_the_flow(site, session):
+    ctx = session.browser.new_context(viewport={"width": NARROW, "height": 900})
+    page = ctx.new_page()
+    errors, requests = [], []
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("request", lambda r: requests.append(r.url))
+    page.goto(site.url + PAGE, wait_until="networkidle")
+    page.wait_for_function(
+        "!document.getElementById('render-btn').disabled", timeout=20000)
+
+    assert _overflow(page) <= 0, "the page scrolls sideways at 420 px"
+
+    wide = page.evaluate("""(width) => {
+      const out = [];
+      for (const el of document.querySelectorAll('button, select, textarea, audio, figure, table')) {
+        const r = el.getBoundingClientRect();
+        if (r.width && (r.right > width + 1 || r.left < -1)) {
+          out.push((el.id || el.tagName) + ' ' + Math.round(r.left) + '..' + Math.round(r.right));
+        }
+      }
+      return out;
+    }""", NARROW)
+    assert not wide, f"controls spill past the 420 px viewport: {wide}"
+
+    # The flow still works narrow: render, then the tooltip stays inside.
+    _render(page, DIRECTIVE)
+    assert _overflow(page) <= 0, "the page scrolls sideways after a render at 420 px"
+    page.hover("#render-btn")
+    page.wait_for_function("!document.getElementById('tooltip').hidden", timeout=5000)
+    box = page.locator("#tooltip").bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= NARROW, box
+
+    # Approve and reload still work in the narrow window.
+    page.click("#commit-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('approved')",
+        timeout=20000)
+    assert "saved in this browser" in page.locator("#seed-badge").inner_text()
+    page.reload(wait_until="networkidle")
+    page.wait_for_function(
+        "!document.getElementById('render-btn').disabled", timeout=20000)
+    assert _overflow(page) <= 0, "the page scrolls sideways after a reload at 420 px"
+    assert "saved in this browser" in page.locator("#seed-badge").inner_text()
+
+    assert not [u for u in requests if "/api/" in u]
+    assert not errors, errors
+    ctx.close()
+
+
+# --- 15. keyboard order follows the flow, and the players are labelled ---
+
+def test_keyboard_order_follows_the_flow_and_players_are_labelled(site, session):
+    o = _open(session, site)
+    page = o.page
+    page.focus("#work-select")
+    order = []
+    for _ in range(8):
+        page.keyboard.press("Tab")
+        order.append(page.evaluate(
+            "document.activeElement.id || document.activeElement.tagName"))
+    expected = ["seed-select", "era-select", "score-figure", "base-play-btn",
+                "directive-input", "speak-btn", "render-btn", "dry-run-btn"]
+    assert order[:len(expected)] == expected, order
+
+    # Focus is visible on the controls the flow uses.
+    page.focus("#render-btn")
+    outline = page.evaluate(
+        "getComputedStyle(document.getElementById('render-btn')).outlineStyle")
+    assert outline in ("solid", "auto"), outline
+
+    _render(page, DIRECTIVE)
+    for audio_id, label in (("#base-audio", "Base"), ("#coach-audio", "Coached")):
+        assert page.locator(f"{audio_id}").is_visible()
+        labelledby = page.get_attribute(f"{audio_id}", "aria-labelledby")
+        text = page.locator(f"#{labelledby}").inner_text()
+        assert text.startswith(label), (audio_id, text)
+        # The native controls are in the tab order.
+        assert page.evaluate(
+            f"document.querySelector('{audio_id}').tabIndex >= 0")
+    assert not o.errors, o.errors
+    o.close()

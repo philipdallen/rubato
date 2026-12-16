@@ -21,10 +21,16 @@
   table { border-collapse:collapse; width:100%; font-size:.78rem; }
   td, th { padding:.3rem .5rem; text-align:left; border-bottom:1px solid #21262d; }
   th { color:#8b949e; }
-  .controls { display:flex; gap:1rem; align-items:center; margin:1rem 0; padding:.75rem 1rem; background:#161b22; border:1px solid #30363d; border-radius:8px; flex-wrap:wrap; }
+  .controls { display:grid; grid-template-columns:2fr 2fr 1fr; gap:.7rem 1rem;
+    align-items:start; margin:1rem 0; padding:.75rem 1rem; background:#161b22;
+    border:1px solid #30363d; border-radius:8px; }
+  .controls .field { display:flex; flex-direction:column; gap:.25rem; min-width:0; }
   .controls label { font-size:.78rem; color:#8b949e; }
   .controls select, .controls button { background:#0d1117; color:#c9d1d9; border:1px solid #30363d; border-radius:6px; padding:.3rem .6rem; font:inherit; max-width:100%; }
-  .controls select { min-width:0; }
+  .controls select { min-width:0; width:100%; }
+  .controls .note { grid-column:1 / -1; }
+  .controls .tag { align-self:flex-start; }
+  @media (max-width: 900px) { .controls { grid-template-columns:1fr; } }
   .coach textarea { width:100%; box-sizing:border-box; background:#0d1117; color:#c9d1d9;
     border:1px solid #30363d; border-radius:6px; padding:.4rem;
     font:inherit; font-size:.78rem; min-height:4.2rem; resize:vertical; }
@@ -38,7 +44,7 @@
   .coach-status { font-size:.78rem; color:#c9d1d9; margin:.45rem 0; min-height:1.2em; }
   .coach-status.warn { color:#d29922; }
   .hint { font-size:.72rem; color:#8b949e; margin:.2rem 0 .5rem; line-height:1.4; }
-  .split { display:grid; grid-template-columns: 1fr 1fr; gap:1rem; }
+  .split { display:grid; grid-template-columns: 1fr 1fr; gap:1rem; align-items:start; }
   @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
   .split > * { min-width: 0; }
   .probe { display:flex; justify-content:space-between; padding:.25rem 0; font-size:.8rem; border-bottom:1px dashed #21262d; }
@@ -71,6 +77,47 @@
   .player audio { width:100%; max-width:100%; box-sizing:border-box; }
   .decision { margin-top:.6rem; padding:.6rem .75rem; border:1px solid #58a6ff; border-radius:6px; background:#0d1117; }
   .decision[hidden] { display:none; }
+  .coach-actions[hidden] { display:none; }
+
+  /* the flow: one line of what this page does, then the ordered steps */
+  .lede { margin:.2rem 0 .4rem; font-size:.82rem; color:#c9d1d9; max-width:70ch; }
+  .lede strong { color:#f0f6fc; }
+  .flow { list-style:none; display:flex; flex-wrap:wrap; gap:.35rem; padding:0; margin:.5rem 0 1rem; }
+  .flow li { font-size:.72rem; color:#8b949e; background:#161b22; border:1px solid #30363d;
+    border-radius:999px; padding:.2rem .6rem; white-space:nowrap; }
+  .flow li[data-state="current"] { border-color:#58a6ff; color:#f0f6fc; }
+  .flow li[data-state="done"] { border-color:#238636; color:#3fb950; }
+  .flow li[data-state="done"]::before { content:"✓ "; }
+  .flow li[data-state="current"]::before { content:"→ "; }
+  .step + .step { margin-top:1.1rem; padding-top:.9rem; border-top:1px solid #21262d; }
+  .step-head { margin:0 0 .3rem; font-size:.78rem; color:#c9d1d9; font-weight:600; }
+  .coach-error { margin:.4rem 0 0; padding:.45rem .6rem; font-size:.76rem; line-height:1.4;
+    color:#ffb4a8; background:#2d1416; border:1px solid #f85149; border-radius:6px; }
+  .coach-error[hidden] { display:none; }
+  .save-state { font-size:.76rem; color:#8b949e; margin:.3rem 0 .5rem; line-height:1.4; }
+  .save-state.saved { color:#3fb950; }
+  .tag.ok::before { content:"✓ "; }
+
+  /* keyboard: every control shows where the focus is */
+  a:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-visible,
+  audio:focus-visible, [tabindex]:focus-visible {
+    outline:2px solid #58a6ff; outline-offset:2px; border-radius:6px; }
+
+  @media (max-width: 560px) {
+    body { padding:1rem .75rem; }
+    h1 { font-size:1.15rem; }
+    .lede { font-size:.78rem; }
+    .controls { gap:.45rem .6rem; padding:.6rem .7rem; }
+    .controls label { flex:0 0 100%; margin-bottom:-.2rem; }
+    .controls select { width:100%; }
+    .card { padding:.75rem; }
+    .coach-actions button, .coach-actions select { flex:1 1 auto; }
+    .players .player audio { min-width:0; }
+    table { font-size:.72rem; }
+    td, th { padding:.25rem .3rem; }
+    .sess-row { flex-wrap:wrap; }
+    .sess-meta { max-width:100%; white-space:normal; }
+  }
 
   /* tooltips: one fixed-position node, so no card can clip it */
   #tooltip { position:fixed; z-index:9999; box-sizing:border-box; max-width:min(320px, calc(100vw - 16px));
@@ -91,8 +138,19 @@
 </head>
 <body>
 <h1>Coaching sessions</h1>
-<p class="tag">A coaching console: open a score, hear the seed, comment by typing or
-speaking, hear the difference, then approve it or keep coaching.</p>
+<p class="lede" id="mode-note">Coaching runs in this browser and saves in this browser —
+nothing is uploaded, and nothing is written to git.</p>
+<p class="tag">Open a score, hear the seed, comment by typing or speaking, hear the
+difference, then approve it or keep coaching.</p>
+<ol class="flow" id="flow-steps" aria-label="the coaching steps, in order">
+  <li data-step="seed">1 · Pick a seed revision</li>
+  <li data-step="base">2 · Play the base</li>
+  <li data-step="write">3 · Write a directive</li>
+  <li data-step="render">4 · Render the coaching</li>
+  <li data-step="listen">5 · Listen to the coached take</li>
+  <li data-step="approve">6 · Approve or keep coaching</li>
+  <li data-step="export">7 · Export the session</li>
+</ol>
 <nav class="site-nav" aria-label="Muse QA surfaces">
   <a class="sn-root" href="/index.html">Muse QA</a>
   <a href="/explorer/">Corpus explorer</a>
@@ -104,21 +162,27 @@ speaking, hear the difference, then approve it or keep coaching.</p>
 </nav>
 
 <div class="controls">
-  <label for="work-select">work:</label>
-  <select id="work-select" aria-label="work"
-    data-tip="Work: the piece being coached. Changing it opens that work's score. The score is the fixed text — coaching changes how it is played, never the notes."></select>
-  <label for="seed-select">seed revision:</label>
-  <select id="seed-select" aria-label="seed revision"
-    data-tip="Seed revision: the interpretive seed your comment is applied to. The first entry is the committed base; later entries are earlier rounds. Picking one writes nothing."></select>
-  <label for="era-select">era budget:</label>
-  <select id="era-select" aria-label="era budget"
-    data-tip="Era budget: how far the style may move tempo, dynamics and rubato. Baroque stays strict, romantic allows wider swings. It bounds the compiler, so a comment cannot overstep the era.">
-    <option value="baroque">baroque</option>
-    <option value="classical">classical</option>
-    <option value="romantic">romantic</option>
-  </select>
+  <div class="field">
+    <label for="work-select">work</label>
+    <select id="work-select" aria-label="work"
+      data-tip="Work: the piece being coached. Changing it opens that work's score. The score is the fixed text — coaching changes how it is played, never the notes."></select>
+  </div>
+  <div class="field">
+    <label for="seed-select">seed revision</label>
+    <select id="seed-select" aria-label="seed revision"
+      data-tip="Seed revision: the interpretive seed your comment is applied to. The first entry is the base the page shipped with; later entries are rounds you approved, kept in this browser. Picking one writes nothing."></select>
+    <span class="tag" id="seed-badge">…</span>
+  </div>
+  <div class="field">
+    <label for="era-select">era budget</label>
+    <select id="era-select" aria-label="era budget"
+      data-tip="Era budget: how far the style may move tempo, dynamics and rubato. Baroque stays strict, romantic allows wider swings. It bounds the compiler, so a comment cannot overstep the era.">
+      <option value="baroque">baroque</option>
+      <option value="classical">classical</option>
+      <option value="romantic">romantic</option>
+    </select>
+  </div>
   <span class="note" id="base-note"></span>
-  <span class="note" id="mode-note"></span>
 </div>
 
 <div class="split">
@@ -134,63 +198,92 @@ speaking, hear the difference, then approve it or keep coaching.</p>
   </section>
 
   <section class="card coach" id="coach-card">
-    <h3>Comment</h3>
-    <p class="hint" id="directive-hint">One comment, one verb, in plain words — for example
-    <code>phrase: quieter at bar 8</code>. Verbs: rebalance, phrase, tempo_arch, rubato, hold.
-    Hover the box for an example of each. Nothing is sent until you press Render or Listen.</p>
-    <textarea id="directive-input" aria-label="rehearsal comment" aria-describedby="directive-hint"
-      data-tip="Your comment, in the conductor's words. One verb per comment. Examples — rebalance: bring P4 up at bar 5 · phrase: quieter at bar 8 · tempo_arch: wider · rubato: more · hold: ticks 0-480. Typing writes nothing; Render and Approve are the actions that do anything."></textarea>
-    <div class="coach-actions">
-      <button id="speak-btn" aria-pressed="false"
-        data-tip="Speak: turns your microphone on and writes what you say into the comment box, where you can edit it. Click again to stop. It sends nothing — you still choose Render or Listen.">Speak</button>
-      <span class="note" id="speech-hint">speech writes into the box; it never submits.</span>
-    </div>
-    <div class="coach-actions">
-      <button id="render-btn" class="primary"
-        data-tip="Render coaching: renders the base and the coached version, scores the change, and plays both back. Writes only temporary WAVs, not the repo.">Render coaching</button>
-      <button id="dry-run-btn"
-        data-tip="Dry run: shows which seed parameters your comment turns, without audio or probes. Writes nothing.">Dry run</button>
-      <button id="score-btn"
-        data-tip="Score: compares the probes for the base and the coached seed — budget fit, assertions, coverage, the gate. Writes nothing.">Score</button>
-      <button id="listen-btn"
-        data-tip="Listen: renders your comment as audio. Writes only a temporary WAV, not the repo.">Listen</button>
-      <select id="listen-tier" aria-label="render tier"
-        data-tip="Render tier: sine is the instant stand-in that needs no setup; samples uses the sampled instrument library and needs the sample root configured on the runner.">
-        <option value="sine">sine (fast)</option>
-        <option value="samples">samples (quality)</option>
-      </select>
-      <button id="discard-btn"
-        data-tip="Discard: clears the comment box and the preview. Writes nothing; the session log keeps what you already rendered.">Discard</button>
-      <button id="base-play-btn"
-        data-tip="Play base: renders the selected seed with no comment and plays it. Writes only a temporary WAV, not the repo.">Play base</button>
-      <button id="compare-btn"
-        data-tip="Play both: plays the base, then the coached render, so you can hear the difference in one go. Writes nothing.">Play both</button>
-    </div>
-    <p class="coach-status" id="coach-status" role="status" aria-live="polite">Pick a work, then comment on the seed. Render hears the difference; Approve is the only button that saves anything.</p>
-    <div id="coach-summary" hidden></div>
-    <div id="coach-preview"></div>
-    <div class="players" id="players" hidden>
-      <div class="player">
-        <label id="base-audio-label" for="base-audio">Base — the seed as it stands</label>
-        <audio id="base-audio" controls preload="none" aria-labelledby="base-audio-label"
-          data-tip="Base player: the selected seed with no comment applied. Rendering it writes only a temporary WAV."></audio>
-      </div>
-      <div class="player">
-        <label id="coach-audio-label" for="coach-audio">Coached — your comment applied</label>
-        <audio id="coach-audio" controls preload="none" aria-labelledby="coach-audio-label"
-          data-tip="Coached player: the seed with your comment compiled in. Rendering it writes only a temporary WAV."></audio>
-      </div>
-    </div>
-    <div class="decision" id="decision" hidden>
-      <p class="note" id="decision-note">Two ways on. Approve saves this comment and its
-      revision to the repository. Continue coaching keeps this round as not approved,
-      clears the box and leaves the base seed alone, so the next comment is a fresh
-      alternative.</p>
+    <h3>Comment and render</h3>
+    <p class="coach-status" id="coach-status" role="status" aria-live="polite">Step 1 is
+    done — the score is open. Step 2: play the base to hear the seed as it stands.</p>
+
+    <div class="step" id="step-base">
+      <h4 class="step-head">2 · Play the base</h4>
+      <p class="hint">The “before”: the seed with no comment applied. It plays in the
+      Base player under step 5.</p>
       <div class="coach-actions">
-        <button id="commit-btn" class="primary"
-          data-tip="Approve (Commit): saves this comment and its compiled revision to the repository. This is the only button on this page that writes to the repo.">Approve (Commit)</button>
-        <button id="continue-btn"
-          data-tip="Continue coaching: keeps this round in the session log as not approved, clears the comment box and leaves the base seed unchanged. Writes nothing.">Continue coaching</button>
+        <button id="base-play-btn"
+          data-tip="Play base: renders the selected seed with no comment and plays it. Writes only a temporary WAV, not the repo.">Play base</button>
+      </div>
+    </div>
+
+    <div class="step" id="step-write">
+      <h4 class="step-head">3 · Write a directive</h4>
+      <p class="hint" id="directive-hint">One comment, one verb, in plain words — for example
+      <code>phrase: quieter at bar 8</code>. Verbs: rebalance, phrase, tempo_arch, rubato, hold.
+      Hover the box for an example of each. Nothing is sent until you press Render or Listen.</p>
+      <textarea id="directive-input" aria-label="rehearsal comment"
+        aria-describedby="directive-hint directive-error" aria-invalid="false"
+        data-tip="Your comment, in the conductor's words. One verb per comment. Examples — rebalance: bring P4 up at bar 5 · phrase: quieter at bar 8 · tempo_arch: wider · rubato: more · hold: ticks 0-480. Typing writes nothing; Render and Approve are the actions that do anything."></textarea>
+      <p class="coach-error" id="directive-error" role="alert" hidden></p>
+      <div class="coach-actions">
+        <button id="speak-btn" aria-pressed="false"
+          data-tip="Speak: turns your microphone on and writes what you say into the comment box, where you can edit it. Click again to stop. It sends nothing — you still choose Render or Listen.">Speak</button>
+        <span class="note" id="speech-hint">speech writes into the box; it never submits.</span>
+      </div>
+    </div>
+
+    <div class="step" id="step-render">
+      <h4 class="step-head">4 · Render the coaching</h4>
+      <div class="coach-actions">
+        <button id="render-btn" class="primary"
+          data-tip="Render coaching: renders the base and the coached version, scores the change, and plays both back. Writes only temporary WAVs, not the repo.">Render coaching</button>
+        <button id="dry-run-btn"
+          data-tip="Dry run: shows which seed parameters your comment turns, without audio or probes. Writes nothing.">Dry run</button>
+        <button id="score-btn"
+          data-tip="Score: compares the probes for the base and the coached seed — budget fit, assertions, coverage, the gate. Writes nothing.">Score</button>
+        <button id="listen-btn"
+          data-tip="Listen: renders your comment as audio. Writes only a temporary WAV, not the repo.">Listen</button>
+        <select id="listen-tier" aria-label="render tier"
+          data-tip="Render tier: sine is the instant stand-in that needs no setup; samples uses the sampled instrument library and needs the sample root configured on the runner.">
+          <option value="sine">sine (fast)</option>
+          <option value="samples">samples (quality)</option>
+        </select>
+        <button id="discard-btn"
+          data-tip="Discard: clears the comment box and the preview. Writes nothing; the session log keeps what you already rendered.">Discard</button>
+      </div>
+    </div>
+
+    <div class="step" id="step-listen">
+      <h4 class="step-head">5 · Listen to the coached take</h4>
+      <div id="coach-summary" hidden></div>
+      <div id="coach-preview"></div>
+      <div class="players" id="players" hidden>
+        <div class="player">
+          <label id="base-audio-label" for="base-audio">Base — the seed as it stands</label>
+          <audio id="base-audio" controls preload="none" aria-labelledby="base-audio-label"
+            data-tip="Base player: the selected seed with no comment applied. Rendering it writes only a temporary WAV."></audio>
+        </div>
+        <div class="player">
+          <label id="coach-audio-label" for="coach-audio">Coached — your comment applied</label>
+          <audio id="coach-audio" controls preload="none" aria-labelledby="coach-audio-label"
+            data-tip="Coached player: the seed with your comment compiled in. Rendering it writes only a temporary WAV."></audio>
+        </div>
+      </div>
+      <div class="coach-actions">
+        <button id="compare-btn"
+          data-tip="Play both: plays the base, then the coached render, so you can hear the difference in one go. Writes nothing.">Play both</button>
+      </div>
+    </div>
+
+    <div class="step" id="step-approve">
+      <h4 class="step-head">6 · Approve or keep coaching</h4>
+      <div class="decision" id="decision" hidden>
+        <p class="note" id="decision-note">Two ways on. Approve saves this comment and its
+        revision to the repository. Continue coaching keeps this round as not approved,
+        clears the box and leaves the base seed alone, so the next comment is a fresh
+        alternative.</p>
+        <div class="coach-actions" id="decision-actions">
+          <button id="commit-btn" class="primary"
+            data-tip="Approve (Commit): saves this comment and its compiled revision to the repository. This is the only button on this page that writes to the repo.">Approve (Commit)</button>
+          <button id="continue-btn"
+            data-tip="Continue coaching: keeps this round in the session log as not approved, clears the comment box and leaves the base seed unchanged. Writes nothing.">Continue coaching</button>
+        </div>
       </div>
     </div>
   </section>
@@ -202,7 +295,9 @@ speaking, hear the difference, then approve it or keep coaching.</p>
     <div id="study-log"><p class="note">no directives committed yet</p></div>
   </section>
   <section class="card">
-    <h3>Session log</h3>
+    <h3>7 · Session log and export</h3>
+    <p class="save-state" id="save-state">Nothing approved yet — approvals are saved in
+    this browser and survive a reload.</p>
     <div id="session-log" role="list" aria-label="session rounds"><p class="note">no rounds this session — render a comment to start one.</p></div>
     <div class="coach-actions">
       <button id="export-btn"
@@ -580,7 +675,7 @@ const CoachEngine = (function () {
     }
     // form / form_curve_correlation need the IR notations and form curve,
     // which the offline score pack does not carry: say so, do not pass it.
-    return { status: 'error', detail: `${kind} needs the runner (the offline score pack has no notations)` };
+    return { status: 'error', detail: `${kind} needs the full score; this page carries the notes but not the notations` };
   }
 
   function scoreSeed(seed, work, era, eras) {
@@ -1008,6 +1103,84 @@ function setStatus(msg, kind) {
 }
 function setPreview(html) { $('coach-preview').innerHTML = html; }
 
+// --- the flow: which step the conductor is on, and what is saved ---
+
+const FLOW_STEPS = ['seed', 'base', 'write', 'render', 'listen', 'approve', 'export'];
+
+function setFlow(step) {
+  const at = step === 'done' ? FLOW_STEPS.length : FLOW_STEPS.indexOf(step);
+  if (at < 0) return;
+  for (const li of document.querySelectorAll('#flow-steps li')) {
+    const i = FLOW_STEPS.indexOf(li.getAttribute('data-step'));
+    const state = i < at ? 'done' : (i === at ? 'current' : 'todo');
+    li.setAttribute('data-state', state);
+    if (state === 'current') li.setAttribute('aria-current', 'step');
+    else li.removeAttribute('aria-current');
+  }
+}
+
+function hostedRevision(file) {
+  return (state.hosted.revisions || []).find(r => r.file === file) || null;
+}
+
+// The badge next to the seed picker: where this revision came from, and
+// whether it is saved in this browser.
+function updateSeedBadge() {
+  const badge = $('seed-badge');
+  if (!badge) return;
+  const file = state.seed && state.seed.file;
+  if (!file) {
+    badge.textContent = 'no seed revision';
+    badge.className = 'tag';
+    badge.setAttribute('data-tip', 'No seed revision is selected, so there is nothing to coach yet.');
+    return;
+  }
+  const saved = hostedRevision(file);
+  if (saved) {
+    badge.textContent = 'saved in this browser';
+    badge.className = 'tag ok';
+    badge.setAttribute('data-tip',
+      `This revision (${file}) is one you approved on this page. It is kept in this `
+      + 'browser and comes back after a reload — it is not in git.');
+    return;
+  }
+  badge.textContent = state.mode === 'hosted' ? 'from the seed pack' : 'committed revision';
+  badge.className = 'tag';
+  badge.setAttribute('data-tip', state.mode === 'hosted'
+    ? `This revision (${file}) ships with the page as a read-only seed. Approving a comment saves a new revision in this browser.`
+    : `This revision (${file}) is committed in the repository. Approving a comment writes a new one there.`);
+}
+
+function updateSaveState() {
+  const el = $('save-state');
+  if (!el) return;
+  const approvedRounds = state.rounds.filter(r => r.approved);
+  const savedRevs = state.hosted.revisions || [];
+  if (state.mode === 'hosted') {
+    if (!approvedRounds.length && !savedRevs.length) {
+      el.textContent = 'Nothing approved yet — approvals are saved in this browser and '
+        + 'survive a reload.';
+      el.className = 'save-state';
+      return;
+    }
+    const last = savedRevs.length ? savedRevs[savedRevs.length - 1].file
+      : (approvedRounds[approvedRounds.length - 1] || {}).revisionPath;
+    el.textContent = `Approved: ${last || 'this round'} — saved in this browser, not in git. `
+      + 'Reload keeps it; Export writes a JSON copy outside the browser.';
+    el.className = 'save-state saved';
+    return;
+  }
+  if (!approvedRounds.length) {
+    el.textContent = 'Nothing approved yet — Approve writes the comment and its revision '
+      + 'to the repository.';
+    el.className = 'save-state';
+    return;
+  }
+  const last = approvedRounds[approvedRounds.length - 1];
+  el.textContent = `Approved: ${last.revisionPath || last.directive} — written to the repository.`;
+  el.className = 'save-state saved';
+}
+
 // --- tooltips: real hover + keyboard-focus tips, one fixed node ---
 
 function initTooltips() {
@@ -1062,14 +1235,72 @@ function workLabel(w) { return `${workKeyOf(w.file)} — ${w.title}`; }
 function currentSeedPath() { return state.seed ? `seeds/${state.seed.file}` : null; }
 const VERBS = ['rebalance', 'phrase', 'tempo_arch', 'rubato', 'hold'];
 
-// A comment that cannot compile is rejected here, before any runner call.
-function commentProblem(text) {
-  if (!text) return 'enter a directive first.';
-  const first = text.split(':')[0].trim().split(/\s+/)[0].toLowerCase();
-  if (!VERBS.includes(first)) {
-    return `“${first}” is not one of the five verbs (${VERBS.join(', ')}) — nothing was sent.`;
+// A comment that cannot compile is rejected here, before any render request.
+// Each message names the mistake and what to type instead.
+function directiveProblem(text) {
+  if (!text) {
+    return 'enter a directive first — one verb, then what to change. '
+      + 'Example: “phrase: quieter at bar 8”.';
   }
+  if (state.score && state.seedObj) {
+    try {
+      CoachEngine.parseDirective(text, state.seedObj, state.score);
+      return null;
+    } catch (e) {
+      return explainDirectiveError(e.message, text);
+    }
+  }
+  const first = text.split(':')[0].trim().split(/\s+/)[0].toLowerCase();
+  if (!VERBS.includes(first)) return explainUnknownVerb(first);
   return null;
+}
+
+function explainUnknownVerb(first) {
+  return `“${first}” is not one of the five verbs. Fix: start the comment with `
+    + `${VERBS.join(', ')} — for example “rebalance: bring P4 up at bar 5” or `
+    + '“phrase: quieter at bar 8”.';
+}
+
+function explainDirectiveError(message, text) {
+  const msg = String(message || '');
+  let m = msg.match(/^unknown verb '([^']+)'/);
+  if (m) return explainUnknownVerb(m[1]);
+  m = msg.match(/^one verb per directive; found '([^']+)' and '([^']+)'/);
+  if (m) {
+    return `Two verbs in one comment: “${m[1]}” and “${m[2]}”. Fix: one verb per `
+      + 'comment — send the second one as another round.';
+  }
+  m = msg.match(/^unknown part\(s\) \[([^\]]*)\]/);
+  if (m) {
+    const parts = (state.score && state.score.parts || []).map(p => p.id);
+    const list = parts.length ? parts.join(', ') : 'the parts listed above';
+    const example = parts.length ? parts[parts.length - 1] : 'P1';
+    return `“${m[1].replace(/['\s]/g, '')}” is not a part of this work. Fix: name one `
+      + `of ${list} — for example “rebalance: bring ${example} up at bar 5”.`;
+  }
+  m = msg.match(/^bar (\d+) out of range; the work has (\d+) bars/);
+  if (m) {
+    return `Bar ${m[1]} is past the end of this work. Fix: use a bar from 1 to ${m[2]} — `
+      + `this work has ${m[2]} bars.`;
+  }
+  return `This comment cannot compile: ${msg}. Fix: one verb, then an optional part, `
+    + 'direction and bar — for example “phrase: quieter at bar 8”.';
+}
+
+function showDirectiveError(message) {
+  const box = $('directive-error');
+  box.textContent = message;
+  box.hidden = false;
+  const input = $('directive-input');
+  input.setAttribute('aria-invalid', 'true');
+  setStatus(message, 'warn');
+  setFlow('write');
+}
+
+function clearDirectiveError() {
+  const box = $('directive-error');
+  if (box) { box.hidden = true; box.textContent = ''; }
+  $('directive-input').setAttribute('aria-invalid', 'false');
 }
 function currentEra() { return $('era-select').value; }
 function currentTier() { return $('listen-tier').value; }
@@ -1104,6 +1335,7 @@ function fillSeedPicker() {
     state.seed = null;
     state.seedObj = null;
     updateCoachingAvailability();
+    updateSeedBadge();
     return;
   }
   sel.innerHTML = revs.map(e => `<option value="${escAttr(e.file)}">${esc(e.label)}</option>`).join('');
@@ -1113,6 +1345,8 @@ function fillSeedPicker() {
   state.seed = { work_id: state.workKey, file: pick };
   state.seedObj = seedObjectFor(pick);
   updateCoachingAvailability();
+  updateSeedBadge();
+  setFlow('base');
 }
 
 function updateCoachingAvailability() {
@@ -1132,7 +1366,9 @@ function updateCoachingAvailability() {
   if (!state.seed && state.work) {
     setStatus(`No seed revisions for ${workKeyOf(state.work.file)} yet — pick a seeded work to coach. The score above is still readable.`);
   } else if (offline && state.seed) {
-    setStatus(`The offline score pack for ${state.workKey} did not load, so this page cannot render or compile here. Use the runner, or pick a seeded work.`, 'warn');
+    setStatus(state.mode === 'hosted'
+      ? `This page has no score data for ${state.workKey}, so it cannot compile or render it here — pick a seeded work to coach.`
+      : `No score pack for ${state.workKey} on this page; the runner can still compile it. Pick a seeded work to render here.`, 'warn');
   }
 }
 
@@ -1351,6 +1587,30 @@ function summaryHtml(score, base, cand, text) {
     ${differenceLine(base, cand)}</p>`;
 }
 
+function decisionNoteText() {
+  return state.mode === 'hosted'
+    ? 'Two ways on. Approve saves this comment and its revision in this browser — it becomes '
+      + 'the seed for the next round and survives a reload; nothing goes to git. Continue '
+      + 'coaching keeps this round as not approved, clears the box and leaves the base seed '
+      + 'alone, so the next comment is a fresh alternative.'
+    : 'Two ways on. Approve saves this comment and its revision to the repository. Continue '
+      + 'coaching keeps this round as not approved, clears the box and leaves the base seed '
+      + 'alone, so the next comment is a fresh alternative.';
+}
+
+function resetDecision() {
+  $('decision').hidden = false;
+  $('decision-actions').hidden = false;
+  $('decision-note').textContent = decisionNoteText();
+}
+
+function showApprovedDecision(where) {
+  $('decision').hidden = false;
+  $('decision-actions').hidden = true;
+  $('decision-note').textContent = `Approved — ${where}. This round is in the session log; `
+    + 'Export keeps a copy outside this page.';
+}
+
 function setBusy(busy) {
   state.busy = busy;
   updateCoachingAvailability();
@@ -1374,8 +1634,9 @@ function renderSession() {
   }
   el.innerHTML = state.rounds.map(r => {
     const tag = r.approved ? 'approved' : (r.kind === 'render' ? 'not approved' : r.kind);
+    const where = r.storage === 'browser' ? 'saved in this browser' : 'written to the repository';
     const tip = `Round ${r.n}: ${r.directive}. ${r.approved
-      ? `Approved — written to the repository${r.revisionPath ? ' as ' + r.revisionPath : ''}.`
+      ? `Approved — ${where}${r.revisionPath ? ' as ' + r.revisionPath : ''}.`
       : 'Not approved — nothing written.'} ${r.summary || ''}`;
     return `
     <div class="sess-row" tabindex="0" role="listitem" aria-label="${escAttr(tip)}" data-tip="${escAttr(tip)}">
@@ -1404,9 +1665,9 @@ async function renderStudy() {
 
 // --- the actions ---
 
-const SAMPLES_HOSTED_MSG = 'The samples tier needs the Python runner and its '
-  + 'sampled instrument library, and this page is running without either. '
-  + 'The sine tier renders here in the browser — it needs no setup and no key.';
+const SAMPLES_HOSTED_MSG = 'The sampled instrument library is not part of this page, so '
+  + 'the samples tier cannot play here. The sine tier is synthesised in your browser — '
+  + 'pick sine to hear the coaching.';
 
 // --- where state lives: the runner writes the repo, the static page writes
 //     this browser. Approve is the only action that saves anything, in either
@@ -1469,7 +1730,7 @@ function localRender(seedObj, tier) {
   return CoachEngine.sha256Hex(bytes).then((sha256) => ({
     kind: 'render',
     tier: 'sine',
-    library: 'browser sine — no runner, no key',
+    library: 'browser sine — no setup, no key',
     wav: url,
     duration_sec: r.duration_sec,
     notes: r.notes,
@@ -1508,8 +1769,9 @@ function releaseBlobs() {
 
 async function dryRun() {
   const text = $('directive-input').value.trim();
-  const problem = commentProblem(text);
-  if (problem) { setStatus(problem, problem === 'enter a directive first.' ? undefined : 'warn'); return; }
+  const problem = directiveProblem(text);
+  if (problem) { showDirectiveError(problem); return; }
+  clearDirectiveError();
   if (!state.seed) { setStatus('pick a seeded work first.'); return; }
   if (state.mode === 'hosted') {
     let score;
@@ -1550,8 +1812,9 @@ function showSummary(score, text) {
 
 async function scoreOnly() {
   const text = $('directive-input').value.trim();
-  const problem = commentProblem(text);
-  if (problem) { setStatus(problem, problem === 'enter a directive first.' ? undefined : 'warn'); return; }
+  const problem = directiveProblem(text);
+  if (problem) { showDirectiveError(problem); return; }
+  clearDirectiveError();
   if (!state.seed) { setStatus('pick a seeded work first.'); return; }
   let score;
   if (state.mode === 'hosted') {
@@ -1575,8 +1838,9 @@ async function scoreOnly() {
 
 async function listenOnly() {
   const text = $('directive-input').value.trim();
-  const problem = commentProblem(text);
-  if (problem) { setStatus(problem, problem === 'enter a directive first.' ? undefined : 'warn'); return; }
+  const problem = directiveProblem(text);
+  if (problem) { showDirectiveError(problem); return; }
+  clearDirectiveError();
   if (!state.seed) { setStatus('pick a seeded work first.'); return; }
   if (state.mode === 'hosted' && currentTier() === 'samples') { setStatus(SAMPLES_HOSTED_MSG, 'warn'); return; }
   const tier = currentTier();
@@ -1615,6 +1879,7 @@ async function playBase() {
   $('players').hidden = false;
   loadAudio('base-audio', base.wav);
   setStatus(`base ready — the seed as it stands (${base.tier}${base.library ? ' · ' + base.library : ''}) · ${base.duration_sec}s · ${base.notes} notes. Writes only a temporary WAV.`);
+  setFlow('write');
 }
 
 async function ensureBase(tier) {
@@ -1637,8 +1902,9 @@ async function ensureBase(tier) {
 
 async function renderRound() {
   const text = $('directive-input').value.trim();
-  const problem = commentProblem(text);
-  if (problem) { setStatus(problem, problem === 'enter a directive first.' ? undefined : 'warn'); return; }
+  const problem = directiveProblem(text);
+  if (problem) { showDirectiveError(problem); return; }
+  clearDirectiveError();
   if (!state.seed) { setStatus('pick a seeded work first.'); return; }
   if (state.mode === 'hosted' && currentTier() === 'samples') { setStatus(SAMPLES_HOSTED_MSG, 'warn'); return; }
   const tier = currentTier();
@@ -1675,7 +1941,7 @@ async function renderRound() {
     $('coach-summary').hidden = false;
     $('coach-summary').innerHTML = summaryHtml(score, base, cand, text);
     setPreview(scoreTable(score));
-    $('decision').hidden = false;
+    resetDecision();
     const round = {
       n: state.rounds.length + 1, directive: text, kind: 'render', approved: false,
       summary: (score.summary || []).join('; ') || changedSummary(score),
@@ -1683,6 +1949,7 @@ async function renderRound() {
       candidateSeed: score.seed || null, at: new Date().toISOString(),
     };
     logRound(round);
+    setFlow('listen');
     const differs = base.sha256 !== cand.sha256;
     setStatus(`rendering complete — base and coached audio are ready (${cand.tier}). ${differs ? 'The coached render differs from the base.' : 'The coached render is identical to the base — the comment changed nothing audible.'} ${state.mode === 'hosted' ? 'Approve saves it in this browser; Continue keeps coaching without saving.' : 'Approve to save it, or continue coaching.'}`);
   } finally {
@@ -1738,7 +2005,9 @@ async function approveRound() {
     renderSession();
     await renderStudy();
     addRevisionOption(revisionPath);
-    $('decision').hidden = true;
+    updateSaveState();
+    setFlow('export');
+    showApprovedDecision(`written to the repository as ${revisionPath || 'a new revision'}`);
     setStatus(`approved — wrote ${directivePath || 'the directive'} and ${revisionPath || 'the revision'} to the repository.${revisionPath ? ` ${revisionPath.replace(/^.*\//, '')} is now the seed for the next round.` : ''}`);
   } finally {
     setBusy(false);
@@ -1778,7 +2047,9 @@ function approveHosted(round, slug) {
   state.hosted = doc;
   renderSession();
   fillSeedPicker();
-  $('decision').hidden = true;
+  updateSaveState();
+  setFlow('export');
+  showApprovedDecision(`saved in this browser as ${file}`);
   setStatus(`approved — saved “${round.directive}” and its compiled revision as ${file} in this browser. Nothing was written to the repository; Export session JSON to keep a copy. ${file} is now the seed for the next round.`);
 }
 
@@ -1792,6 +2063,7 @@ function continueCoaching() {
   $('directive-input').focus();
   $('decision').hidden = true;
   setStatus('continuing — nothing written. The last round stays in the session log as not approved, and the base seed is unchanged, so your next comment is a fresh alternative.');
+  setFlow('write');
 }
 
 function discard() {
@@ -1944,8 +2216,13 @@ function wireControls() {
   $('listen-tier').addEventListener('change', () => {
     if (state.mode === 'hosted' && currentTier() === 'samples') { setStatus(SAMPLES_HOSTED_MSG, 'warn'); return; }
     setStatus(currentTier() === 'samples'
-      ? 'tier: samples — higher quality; needs the sample library set up on the runner.'
-      : 'tier: sine — instant stand-in, needs no setup.');
+      ? 'tier: samples — higher quality; needs the sampled instrument library, which is not part of this page.'
+      : 'tier: sine — instant stand-in, synthesised here, needs no setup.');
+  });
+
+  $('directive-input').addEventListener('input', () => {
+    clearDirectiveError();
+    if ($('directive-input').value.trim()) setFlow('render');
   });
 
   $('render-btn').addEventListener('click', renderRound);
@@ -1980,6 +2257,8 @@ function wireControls() {
     a.download = `coaching-session-${state.work ? workKeyOf(state.work.file) : 'none'}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
+    setFlow('done');
+    setStatus(`exported ${state.rounds.length} round(s) as JSON — nothing was written to git.`);
   });
 }
 
@@ -1997,26 +2276,24 @@ function runnerConfigured() {
 function applyMode() {
   const hosted = state.mode === 'hosted';
   $('mode-note').textContent = hosted
-    ? 'no Python runner on this host — comments compile and render in your browser; Approve saves in this browser, not the repo'
+    ? 'Coaching runs in this browser and saves in this browser — nothing is uploaded, and nothing is written to git.'
     : 'runner connected — Approve writes the comment and its revision to the repository';
   const commit = $('commit-btn');
   commit.textContent = hosted ? 'Approve (save in this browser)' : 'Approve (Commit)';
   commit.setAttribute('data-tip', hosted
-    ? 'Approve: saves this comment and its compiled revision in this browser (localStorage), so a reload keeps it. Nothing is written to the repository — there is no runner on this host.'
+    ? 'Approve: saves this comment and its compiled revision in this browser, so a reload keeps it and the revision becomes the seed for the next round. Nothing is written to git.'
     : 'Approve (Commit): saves this comment and its compiled revision to the repository. This is the only button on this page that writes to the repo.');
   $('session-note').textContent = hosted
     ? 'The log is kept in this browser and survives a reload; export it to keep a file. '
       + 'Approve saves the comment and its revision in this browser too — nothing is '
-      + 'committed to the repository from this host.'
+      + 'written to git.'
     : 'The log lives in this page only; export it to keep a record. Approving a comment '
       + 'writes the directive file and revision to the repo; the log itself is never committed.';
-  $('decision-note').textContent = hosted
-    ? 'Two ways on. Approve saves this comment and its revision in this browser — nothing goes to the repository. Continue coaching keeps this round as not approved, clears the box and leaves the base seed alone, so the next comment is a fresh alternative.'
-    : 'Two ways on. Approve saves this comment and its revision to the repository. Continue coaching keeps this round as not approved, clears the box and leaves the base seed alone, so the next comment is a fresh alternative.';
+  $('decision-note').textContent = decisionNoteText();
   const samples = $('listen-tier').querySelector('option[value="samples"]');
-  if (samples) samples.textContent = hosted ? 'samples (needs the runner)' : 'samples (quality)';
+  if (samples) samples.textContent = hosted ? 'samples (not on this page)' : 'samples (quality)';
   $('listen-tier').setAttribute('data-tip', hosted
-    ? 'Render tier: sine is the instant stand-in and the only tier this static page can render — it needs no setup and no key. Samples needs the Python runner and its sample library.'
+    ? 'Render tier: sine is the tier this page synthesises itself — it needs no setup and no key. Samples needs the sampled instrument library, which is not part of this page.'
     : 'Render tier: sine is the instant stand-in that needs no setup; samples uses the sampled instrument library and needs the sample root configured on the runner.');
   $('render-btn').setAttribute('data-tip', hosted
     ? 'Render coaching: compiles your comment in this browser, renders the base and the coached version as sine audio, scores the change and plays both back. Writes nothing — not the repo, not this browser.'
@@ -2027,6 +2304,15 @@ function applyMode() {
   $('listen-btn').setAttribute('data-tip', hosted
     ? 'Listen: compiles your comment and plays the coached sine audio in this browser. Writes nothing.'
     : 'Listen: renders your comment as audio. Writes only a temporary WAV, not the repo.');
+  $('base-audio').setAttribute('data-tip', hosted
+    ? 'Base player: the seed with no comment applied, synthesised in this browser. Playing it writes nothing.'
+    : 'Base player: the selected seed with no comment applied. Rendering it writes only a temporary WAV.');
+  $('coach-audio').setAttribute('data-tip', hosted
+    ? 'Coached player: the seed with your comment compiled in, synthesised in this browser. Playing it writes nothing.'
+    : 'Coached player: the seed with your comment compiled in. Rendering it writes only a temporary WAV.');
+  $('compare-btn').setAttribute('data-tip', hosted
+    ? 'Play both: plays the base, then the coached render, so you can hear the difference in one go. Writes nothing.'
+    : 'Play both: plays the base, then the coached render, so you can hear the difference in one go. Writes nothing.');
   $('dry-run-btn').setAttribute('data-tip', hosted
     ? 'Dry run: shows which seed parameters your comment turns, compiled in this browser. Writes nothing.'
     : 'Dry run: shows which seed parameters your comment turns, without audio or probes. Writes nothing.');
@@ -2074,9 +2360,11 @@ async function init() {
   fillSeedPicker();
   updateScorePanel();
   renderSession();
+  updateSaveState();
   await renderStudy();
   if (state.seed) {
-    setStatus(`opened ${workKeyOf(state.work.file)} — ${state.work.notes} notes, ${state.work.parts} parts. Play base to hear the seed, then comment on it.${state.mode === 'hosted' ? ' This page has no runner: everything renders in your browser and Approve saves here.' : ''}`);
+    setStatus(`opened ${workKeyOf(state.work.file)} — ${state.work.notes} notes, ${state.work.parts} parts. `
+      + 'Play base to hear the seed, then comment on it. Everything renders in this browser, and Approve saves here.');
   }
 }
 

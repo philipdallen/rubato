@@ -210,8 +210,9 @@ speaking, hear the difference, then approve it or keep coaching.</p>
       <button id="clear-btn"
         data-tip="Clear session: empties the session log on this page. Writes nothing; exported JSON is the only record kept.">Clear session</button>
     </div>
-    <p class="note">the log lives in this page only; export it to keep a record. Approving a
-    comment writes the directive file + revision to the repo; the log itself is never committed.</p>
+    <p class="note" id="session-note">the log lives in this page only; export it to keep a
+    record. Approving a comment writes the directive file + revision to the repo; the log
+    itself is never committed.</p>
   </section>
 </div>
 
@@ -2003,6 +2004,12 @@ function applyMode() {
   commit.setAttribute('data-tip', hosted
     ? 'Approve: saves this comment and its compiled revision in this browser (localStorage), so a reload keeps it. Nothing is written to the repository — there is no runner on this host.'
     : 'Approve (Commit): saves this comment and its compiled revision to the repository. This is the only button on this page that writes to the repo.');
+  $('session-note').textContent = hosted
+    ? 'The log is kept in this browser and survives a reload; export it to keep a file. '
+      + 'Approve saves the comment and its revision in this browser too — nothing is '
+      + 'committed to the repository from this host.'
+    : 'The log lives in this page only; export it to keep a record. Approving a comment '
+      + 'writes the directive file and revision to the repo; the log itself is never committed.';
   $('decision-note').textContent = hosted
     ? 'Two ways on. Approve saves this comment and its revision in this browser — nothing goes to the repository. Continue coaching keeps this round as not approved, clears the box and leaves the base seed alone, so the next comment is a fresh alternative.'
     : 'Two ways on. Approve saves this comment and its revision to the repository. Continue coaching keeps this round as not approved, clears the box and leaves the base seed alone, so the next comment is a fresh alternative.';

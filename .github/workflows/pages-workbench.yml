@@ -8,7 +8,7 @@ name: pages-workbench
 
 on:
   push:
-    branches: [main, coach/console-loop]
+    branches: [main]
     paths:
       - "docs/workbench/**"
       - "docs/explorer/img/**"
@@ -27,6 +27,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -98,6 +99,7 @@ jobs:
 
   deploy:
     needs: build
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

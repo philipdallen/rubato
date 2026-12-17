@@ -678,7 +678,20 @@ const CoachEngine = (function () {
     return { status: 'error', detail: `${kind} needs the full score; this page carries the notes but not the notations` };
   }
 
-  function scoreSeed(seed, work, era, eras) {
+  function mockupFromWork(work) {
+    const notes = [];
+    for (const p of work.parts) {
+      for (const n of p.notes) {
+        if (n.pitch === null || n.pitch === undefined) continue;
+        if (Array.isArray(n.notations) && n.notations.includes('unpitched')) continue;
+        notes.push({ part: p.id, pitch: n.pitch, onset: n.onset, duration: n.duration });
+      }
+    }
+    return notes;
+  }
+
+  function scoreSeed(seed, work, era, eras, mockupFn) {
+    const makeMockup = mockupFn || mockupFromWork;
     const budget = ((eras && eras.probes) || {})[era] || null;
     const tempo = (seed.params && seed.params.tempo) || {};
     const checks = [];
@@ -719,14 +732,14 @@ const CoachEngine = (function () {
       failed: results.filter((r) => r.status === 'fail').length,
     };
 
-    const notes = [];
-    for (const p of work.parts) for (const n of p.notes) notes.push({ part: p.id, onset: n.onset });
+    const mockup = makeMockup(work);
+    const mockNotes = mockup.map((n) => ({ part: n.part, onset: n.onset }));
     const vps = seed.variation_points || [];
     let exercised = 0;
     const unused = [];
     for (const vp of vps) {
       const [start, end] = vp.region || [0, 0];
-      const hits = notes.filter((n) => start <= n.onset && n.onset < end);
+      const hits = mockNotes.filter((n) => start <= n.onset && n.onset < end);
       if (hits.length) exercised += 1; else unused.push(vp.kind || '?');
     }
     const coverage = {
@@ -737,9 +750,17 @@ const CoachEngine = (function () {
     };
 
     const source = {};
-    for (const p of work.parts) source[p.id] = p.notes.map((n) => n.onset).sort((a, b) => a - b);
+    const srcSet = new Set();
+    for (const p of work.parts) {
+      const pitched = p.notes.filter((n) => n.pitch !== null && n.pitch !== undefined
+        && !(Array.isArray(n.notations) && n.notations.includes('unpitched')));
+      source[p.id] = pitched.map((n) => n.onset).sort((a, b) => a - b);
+      for (const n of pitched) srcSet.add(`${p.id}\u0000${n.pitch}\u0000${n.onset}`);
+    }
     const mock = {};
-    for (const n of notes) (mock[n.part] = mock[n.part] || []).push(n.onset);
+    for (const n of mockup) (mock[n.part] = mock[n.part] || []).push(n.onset);
+    const mockSet = new Set();
+    for (const n of mockup) mockSet.add(`${n.part}\u0000${n.pitch}\u0000${n.onset}`);
     const parts = {};
     for (const part of Object.keys(source)) {
       const a = source[part];
@@ -756,17 +777,28 @@ const CoachEngine = (function () {
         };
       }
     }
-    const total = notes.length;
+    let missing = 0;
+    let extra = 0;
+    for (const k of srcSet) if (!mockSet.has(k)) missing += 1;
+    for (const k of mockSet) if (!srcSet.has(k)) extra += 1;
     const fidelity = {
-      score_notes: total, missing: 0, extra: 0, fidelity: true,
+      score_notes: srcSet.size,
+      missing,
+      extra,
+      fidelity: missing === 0 && extra === 0,
     };
+    const runA = makeMockup(work);
+    const runB = makeMockup(work);
+    const sig = (arr) => arr.map((n) => `${n.part}\u0000${n.pitch}\u0000${n.onset}\u0000${n.duration}`).join('\u0001');
+    const stable = runA.length === runB.length && sig(runA) === sig(runB);
+    const determinism = { stable, notes: runA.length };
     return {
-      ok: fidelity.fidelity && assertions.failed === 0,
+      ok: fidelity.fidelity && determinism.stable && assertions.failed === 0,
       budget_fit: budgetFit,
       assertions,
       coverage,
       fidelity_guard: fidelity,
-      determinism: { stable: true, notes: total },
+      determinism,
       delta_curves: { parts, note: 'mockup is the deterministic stand-in; LLM-shaped curves arrive with the real L1' },
     };
   }
@@ -1034,7 +1066,7 @@ const CoachEngine = (function () {
 
   return {
     VERBS, DirectiveError, parseDirective, compileDirective, describeDirective,
-    scoreSeed, renderSeed, wavBytes, sha256Hex, barOnsets, MT19937,
+    scoreSeed, mockupFromWork, renderSeed, wavBytes, sha256Hex, barOnsets, MT19937,
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = CoachEngine;
@@ -1076,7 +1108,7 @@ const state = {
   seedObj: null,        // the seed object the compiler works on
   eras: null,           // era budget tables (compile + probes)
   hosted: { revisions: [], rounds: [] },  // this browser's approvals
-  blobs: [],            // object URLs to revoke when a render is replaced
+  blobs: [],            // every object URL made here; unused ones are revoked, cached/base ones stay alive
 };
 
 async function loadJSON(path) {
@@ -1185,31 +1217,41 @@ function updateSaveState() {
 
 function initTooltips() {
   const tip = $('tooltip');
-  const hide = () => { tip.hidden = true; };
+  let pinned = null;
+  const hide = () => { pinned = null; tip.hidden = true; };
   const show = (el) => {
     const text = el.getAttribute('data-tip');
-    if (!text) { hide(); return; }
+    if (!text) { tip.hidden = true; return; }
     tip.textContent = text;
     tip.hidden = false;
     positionTip(el, tip);
   };
   const target = (node) => (node && node.closest ? node.closest('[data-tip]') : null);
+  const keyboardTipActive = () => pinned && document.activeElement === pinned;
 
   document.addEventListener('mouseover', (e) => {
+    if (keyboardTipActive()) return;
     const el = target(e.target);
     if (el) show(el);
   });
   document.addEventListener('mouseout', (e) => {
+    if (keyboardTipActive()) return;
     const el = target(e.target);
-    if (el && !el.contains(e.relatedTarget)) hide();
+    if (el && !el.contains(e.relatedTarget)) tip.hidden = true;
   });
   document.addEventListener('focusin', (e) => {
     const el = target(e.target);
+    pinned = el && e.target.matches(':focus-visible') ? el : null;
     if (el) show(el); else hide();
   });
   document.addEventListener('focusout', hide);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
-  window.addEventListener('scroll', hide, true);
+  window.addEventListener('scroll', () => {
+    // Keyboard focus can scroll the page after focusin; keep the focused
+    // control's tip pinned to it instead of hiding it on that scroll.
+    if (keyboardTipActive()) positionTip(pinned, tip);
+    else hide();
+  }, true);
   window.addEventListener('resize', hide);
 }
 
@@ -1760,9 +1802,23 @@ function localScore(seedObj, text, era) {
   };
 }
 
-function releaseBlobs() {
-  for (const url of state.blobs) { try { URL.revokeObjectURL(url); } catch (e) {} }
-  state.blobs.length = 0;
+function revokeUnusedBlobs() {
+  // Keep every blob URL that is still owned by the base cache or loaded in a
+  // player. Only older candidate renders that nothing points at are revoked.
+  const keep = new Set();
+  for (const b of state.baseCache.values()) {
+    if (b && b.wav) keep.add(b.wav);
+  }
+  for (const id of ['base-audio', 'coach-audio']) {
+    const src = $(id) && $(id).getAttribute('src');
+    if (src) keep.add(src);
+  }
+  const remaining = [];
+  for (const url of state.blobs) {
+    if (keep.has(url)) { remaining.push(url); continue; }
+    try { URL.revokeObjectURL(url); } catch (e) {}
+  }
+  state.blobs = remaining;
 }
 
 // --- actions ---
@@ -1850,7 +1906,6 @@ async function listenOnly() {
     let score;
     try { score = localScore(state.seedObj, text, currentEra()); }
     catch (e) { setStatus(`this comment cannot compile: ${e.message}. Nothing was rendered.`, 'warn'); return; }
-    releaseBlobs();
     cand = await localRender(score.seed, 'sine');
   } else {
     setStatus('rendering your comment…');
@@ -1863,6 +1918,7 @@ async function listenOnly() {
   }
   $('players').hidden = false;
   loadAudio('coach-audio', cand.wav);
+  revokeUnusedBlobs();
   setStatus(`render complete — coached audio ready (${cand.tier}${cand.library ? ' · ' + cand.library : ''}) · ${cand.duration_sec}s · ${cand.notes} notes. Press Play base to compare.`);
   logRound({ n: state.rounds.length + 1, directive: text, kind: 'listen', approved: false,
              summary: `${cand.tier} · ${cand.duration_sec}s · ${cand.notes} notes`,
@@ -1878,6 +1934,7 @@ async function playBase() {
   if (!base) return;
   $('players').hidden = false;
   loadAudio('base-audio', base.wav);
+  revokeUnusedBlobs();
   setStatus(`base ready — the seed as it stands (${base.tier}${base.library ? ' · ' + base.library : ''}) · ${base.duration_sec}s · ${base.notes} notes. Writes only a temporary WAV.`);
   setFlow('write');
 }
@@ -1938,6 +1995,7 @@ async function renderRound() {
     $('players').hidden = false;
     loadAudio('base-audio', base.wav);
     loadAudio('coach-audio', cand.wav);
+    revokeUnusedBlobs();
     $('coach-summary').hidden = false;
     $('coach-summary').innerHTML = summaryHtml(score, base, cand, text);
     setPreview(scoreTable(score));

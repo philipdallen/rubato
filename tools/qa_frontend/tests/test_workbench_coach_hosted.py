@@ -801,3 +801,165 @@ def test_keyboard_order_follows_the_flow_and_players_are_labelled(site, session)
             f"document.querySelector('{audio_id}').tabIndex >= 0")
     assert not o.errors, o.errors
     o.close()
+
+# --- 16. audio URL lifecycle across Listen, Render, Play both and Continue ---
+
+def _blob_fetchable(page, url):
+    return page.evaluate("""async (url) => {
+      try {
+        const r = await fetch(url);
+        const b = await r.arrayBuffer();
+        return { ok: r.ok && b.byteLength > 44, len: b.byteLength };
+      } catch (e) { return { ok: false, error: String(e) }; }
+    }""", url)
+
+
+def test_listen_keeps_the_cached_base_audio_url_alive(site, session):
+    o = _open(session, site)
+    page = o.page
+    page.click("#base-play-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('base ready')",
+        timeout=60000)
+    base_src = page.locator("#base-audio").get_attribute("src")
+    assert base_src.startswith("blob:")
+    assert _blob_fetchable(page, base_src)["ok"]
+
+    # Listen twice: each click replaces the coached player but must not revoke
+    # the cached base URL, which the base player and later Play both/Render use.
+    page.fill("#directive-input", DIRECTIVE)
+    page.click("#listen-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('render complete')",
+        timeout=120000)
+    page.wait_for_function(
+        "document.getElementById('coach-audio').getAttribute('src')", timeout=20000)
+    coach1 = page.locator("#coach-audio").get_attribute("src")
+    assert coach1.startswith("blob:") and _blob_fetchable(page, coach1)["ok"]
+    assert _blob_fetchable(page, base_src)["ok"], "Listen revoked the cached base audio URL"
+
+    page.fill("#directive-input", SECOND)
+    page.click("#listen-btn")
+    page.wait_for_function(
+        "(src) => document.getElementById('coach-audio').getAttribute('src') !== src",
+        arg=coach1, timeout=120000)
+    coach2 = page.locator("#coach-audio").get_attribute("src")
+    assert coach2.startswith("blob:") and _blob_fetchable(page, coach2)["ok"]
+    assert _blob_fetchable(page, base_src)["ok"], "repeated Listen revoked the cached base audio URL"
+
+    # Play base again uses the cache and still loads a live blob.
+    page.click("#base-play-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('base ready')",
+        timeout=30000)
+    assert page.locator("#base-audio").get_attribute("src") == base_src
+    assert _blob_fetchable(page, base_src)["ok"]
+
+    # Play both works with the live pair.
+    page.click("#compare-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('playing base, then coached')",
+        timeout=15000)
+
+    # Render again, then Continue coaching: neither URL is revoked.
+    page.fill("#directive-input", DIRECTIVE)
+    page.click("#render-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('rendering complete')",
+        timeout=120000)
+    base_src2 = page.locator("#base-audio").get_attribute("src")
+    coach3 = page.locator("#coach-audio").get_attribute("src")
+    assert _blob_fetchable(page, base_src2)["ok"]
+    assert _blob_fetchable(page, coach3)["ok"]
+    page.click("#continue-btn")
+    page.wait_for_timeout(300)
+    assert _blob_fetchable(page, base_src2)["ok"], "Continue coaching revoked the base audio URL"
+    assert _blob_fetchable(page, coach3)["ok"], "Continue coaching revoked the coached audio URL"
+    page.click("#compare-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('playing base, then coached')",
+        timeout=15000)
+    assert not o.api_requests(), o.api_requests()
+    assert not o.errors, o.errors
+    o.close()
+
+
+# --- 17. fidelity and determinism gates do real checks ---
+
+def test_score_gate_reports_real_fidelity_and_determinism_failures(site, session):
+    o = _open(session, site)
+    res = o.page.evaluate("""async () => {
+      const score = await (await fetch('data/scores/bwv227.1.score.json')).json();
+      const seeds = await (await fetch('data/seeds/bwv227.1.seeds.json')).json();
+      const eras = await (await fetch('data/eras.json')).json();
+      const seed = Object.assign({ work_id: 'bwv227.1' },
+        seeds.revisions.find((r) => r.file === 'bwv227.1.seed.yaml'));
+      const clean = CoachEngine.scoreSeed(seed, score, 'baroque', eras);
+      const real = CoachEngine.mockupFromWork(score);
+      const missing = CoachEngine.scoreSeed(seed, score, 'baroque', eras,
+        () => real.slice(1));
+      const extra = CoachEngine.scoreSeed(seed, score, 'baroque', eras,
+        () => real.concat([{ part: 'P1', pitch: 60, onset: 999, duration: 1 }]));
+      let calls = 0;
+      const unstable = CoachEngine.scoreSeed(seed, score, 'baroque', eras,
+        () => (calls++ % 2 === 0 ? real : real.slice().reverse()));
+      return { clean, missing, extra, unstable };
+    }""")
+    o.close()
+
+    clean = res["clean"]
+    assert clean["fidelity_guard"] == {
+        "score_notes": 279, "missing": 0, "extra": 0, "fidelity": True}
+    assert clean["determinism"] == {"stable": True, "notes": 279}
+    assert clean["ok"] is True
+
+    missing = res["missing"]
+    assert missing["fidelity_guard"]["missing"] == 1
+    assert missing["fidelity_guard"]["extra"] == 0
+    assert missing["fidelity_guard"]["fidelity"] is False
+    assert missing["ok"] is False
+
+    extra = res["extra"]
+    assert extra["fidelity_guard"]["missing"] == 0
+    assert extra["fidelity_guard"]["extra"] == 1
+    assert extra["fidelity_guard"]["fidelity"] is False
+    assert extra["ok"] is False
+
+    unstable = res["unstable"]
+    assert unstable["fidelity_guard"]["fidelity"] is True
+    assert unstable["determinism"]["stable"] is False
+    assert unstable["ok"] is False
+
+
+def test_score_gate_fidelity_and_determinism_match_python(site, session):
+    o = _open(session, site)
+    js = o.page.evaluate("""async () => {
+      const score = await (await fetch('data/scores/bwv227.1.score.json')).json();
+      const seeds = await (await fetch('data/seeds/bwv227.1.seeds.json')).json();
+      const eras = await (await fetch('data/eras.json')).json();
+      const seed = Object.assign({ work_id: 'bwv227.1' },
+        seeds.revisions.find((r) => r.file === 'bwv227.1.seed.yaml'));
+      const s = CoachEngine.scoreSeed(seed, score, 'baroque', eras);
+      return { fidelity_guard: s.fidelity_guard, determinism: s.determinism, ok: s.ok };
+    }""")
+    o.close()
+
+    sys.path.insert(0, os.path.join(REPO, "tools"))
+    sys.path.insert(0, os.path.join(REPO, "tools", "ir"))
+    from muse_ir import load as load_work
+    from muse_seed import load_seed
+    from muse_probes.probes import compute_probes
+
+    with open(os.path.join(REPO, "seeds", "bwv227.1.seed.yaml"), encoding="utf-8") as fh:
+        seed = load_seed(fh.read(), fmt="yaml")
+    work = load_work(os.path.join(REPO, seed.provenance["source"]))
+    report = compute_probes(seed, work, era="baroque")
+    py = report.probes
+
+    assert js["fidelity_guard"]["score_notes"] == py["fidelity_guard"]["score_notes"]
+    assert js["fidelity_guard"]["missing"] == py["fidelity_guard"]["missing"]
+    assert js["fidelity_guard"]["extra"] == py["fidelity_guard"]["extra"]
+    assert js["fidelity_guard"]["fidelity"] == py["fidelity_guard"]["fidelity"]
+    assert js["determinism"] == {
+        "stable": py["determinism"]["stable"], "notes": py["determinism"]["notes"]}
+    assert js["ok"] == report.ok

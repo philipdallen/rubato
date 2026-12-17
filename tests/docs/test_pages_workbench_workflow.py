@@ -27,6 +27,7 @@ def test_pages_workbench_stages_only_the_workbench_and_data():
     body = _body()
     assert "docs/workbench" in body
     assert "docs/explorer/img" in body
+    assert "docs/audio/manifest.json" in body
     assert "screenshots" in body
     assert "actions/upload-pages-artifact" in body
     assert "actions/deploy-pages" in body

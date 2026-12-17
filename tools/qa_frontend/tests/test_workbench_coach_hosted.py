@@ -1141,3 +1141,257 @@ def test_clear_session_stays_cleared_after_reload_and_keeps_the_approval(site, s
     assert not o.api_requests(), o.api_requests()
     assert not o.errors, o.errors
     o.close()
+
+
+# --- 21. long comments, validation after a round, rapid clicks, mid-render switching ---
+
+def test_long_comment_is_bounded_and_wraps_without_overflow(site, session):
+    ctx = session.browser.new_context(viewport={"width": 320, "height": 900})
+    page = ctx.new_page()
+    errors = []
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(site.url + PAGE, wait_until="networkidle")
+    page.wait_for_function(
+        "!document.getElementById('render-btn').disabled", timeout=20000)
+    assert page.get_attribute("#directive-input", "maxlength") == "500"
+
+    # A long but valid unbroken token must wrap inside the cards at 320 px.
+    text = "phrase: " + ("a" * 460) + " at bar 8"
+    assert len(text) <= 500
+    _render(page, text)
+    assert _overflow(page) <= 0, "a long comment scrolls the page sideways at 320 px"
+    assert page.evaluate(
+        "(() => { const e = document.getElementById('coach-summary');"
+        " return e.scrollWidth <= e.clientWidth + 1; })()"
+    ), "the change summary overflows its card"
+
+    # A comment over the limit is rejected with a clear fix, even when set
+    # past the textarea's maxlength programmatically.
+    over = "phrase: " + ("a" * 520) + " at bar 8"
+    page.evaluate(
+        "(t) => { const i = document.getElementById('directive-input');"
+        " i.value = t; i.dispatchEvent(new Event('input', {bubbles: true})); }", over)
+    page.click("#render-btn")
+    page.wait_for_function(
+        "!document.getElementById('directive-error').hidden", timeout=5000)
+    msg = page.locator("#directive-error").inner_text()
+    assert "too long" in msg and "limit is 500" in msg and "Fix:" in msg, msg
+    assert page.locator("#decision").is_hidden()
+    assert page.locator("#coach-summary").is_hidden()
+    assert _overflow(page) <= 0
+    assert not errors, errors
+    ctx.close()
+
+
+def test_validation_error_after_a_render_clears_the_old_decision(site, session):
+    o = _open(session, site)
+    page = o.page
+    _render(page, DIRECTIVE)
+    assert page.locator("#decision").is_visible()
+
+    page.fill("#directive-input", " \n\t ")
+    page.click("#render-btn")
+    page.wait_for_function(
+        "!document.getElementById('directive-error').hidden", timeout=5000)
+    assert "enter a directive first" in page.locator("#directive-error").inner_text()
+    assert page.locator("#decision").is_hidden(), (
+        "a validation error left the old Approve panel actionable")
+    assert page.locator("#coach-summary").is_hidden()
+    assert page.locator("#players").is_hidden()
+    assert not page.locator("#coach-audio").get_attribute("src")
+    assert not o.errors, o.errors
+    o.close()
+
+
+def test_rapid_double_clicks_log_one_round(site, session):
+    o = _open(session, site)
+    page = o.page
+    page.fill("#directive-input", DIRECTIVE)
+    page.evaluate("""() => {
+      const b = document.getElementById('listen-btn');
+      b.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 1}));
+      b.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 2}));
+    }""")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('render complete')",
+        timeout=120000)
+    page.wait_for_timeout(450)
+    rows = page.locator("#session-log .sess-row")
+    assert rows.count() == 1, f"double-click Listen logged {rows.count()} rounds"
+
+    for btn, marker in (("#dry-run-btn", "dry run complete"),
+                        ("#score-btn", "score complete")):
+        page.evaluate("""(sel) => {
+          const b = document.querySelector(sel);
+          b.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 1}));
+          b.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 2}));
+        }""", btn)
+        page.wait_for_function(
+            "(t) => document.getElementById('coach-status').textContent.includes(t)",
+            arg=marker, timeout=20000)
+        page.wait_for_timeout(450)
+    assert rows.count() == 3, f"rapid repeats duplicated secondary rounds: {rows.count()}"
+    assert not o.errors, o.errors
+    o.close()
+
+
+SLOW_HASH = """
+(() => {
+  const orig = crypto.subtle.digest.bind(crypto.subtle);
+  crypto.subtle.digest = async (alg, data) => {
+    await new Promise((r) => setTimeout(r, 500));
+    return orig(alg, data);
+  };
+})();
+"""
+
+
+def test_pickers_are_locked_while_a_render_is_pending(site, session):
+    o = _open(session, site, init_script=SLOW_HASH)
+    page = o.page
+    page.fill("#directive-input", DIRECTIVE)
+    page.click("#render-btn")
+    page.wait_for_timeout(80)
+    for sel in ("#work-select", "#seed-select", "#era-select", "#listen-tier",
+                "#export-btn", "#clear-btn"):
+        assert page.locator(sel).is_disabled(), f"{sel} stayed editable during a render"
+
+    # Even a synthetic change event while busy must not change the round's base.
+    page.evaluate("""() => {
+      const s = document.getElementById('seed-select');
+      const old = s.value;
+      s.value = 'bwv227.1.v3.seed.yaml';
+      s.dispatchEvent(new Event('change', {bubbles: true}));
+      s.value = old;
+    }""")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('rendering complete')",
+        timeout=120000)
+    page.wait_for_timeout(100)
+    for sel in ("#work-select", "#seed-select", "#era-select", "#listen-tier",
+                "#export-btn", "#clear-btn"):
+        assert page.locator(sel).is_enabled(), f"{sel} did not unlock after the render"
+    assert "seed bwv227.1.seed.yaml" in page.locator("#score-caption").inner_text()
+    assert page.locator("#session-log .sess-row").count() == 1
+    assert not o.errors, o.errors
+    o.close()
+
+
+# --- 22. audio players, playback exclusivity and play errors ---
+
+def test_play_base_hides_empty_coach_player_and_audio_playback_is_exclusive(site, session):
+    o = _open(session, site)
+    page = o.page
+    page.click("#base-play-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('base ready')",
+        timeout=60000)
+    assert page.locator("#base-player").is_visible()
+    assert page.locator("#coach-player").is_hidden(), "an empty Coached player is shown"
+    assert page.locator("#coach-audio").is_hidden()
+    page.wait_for_function(
+        "!document.getElementById('base-audio').paused", timeout=5000)
+    assert page.evaluate("document.getElementById('coach-audio').paused")
+
+    _render(page, DIRECTIVE)
+    assert page.locator("#base-player").is_visible()
+    assert page.locator("#coach-player").is_visible()
+    page.wait_for_function(
+        "!document.getElementById('coach-audio').paused", timeout=5000)
+    assert page.evaluate("document.getElementById('base-audio').paused"), (
+        "Render leaves base and coached playing at the same time")
+
+    page.click("#base-play-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('base ready')",
+        timeout=30000)
+    page.wait_for_function(
+        "!document.getElementById('base-audio').paused", timeout=5000)
+    assert page.evaluate("document.getElementById('coach-audio').paused")
+
+    page.fill("#directive-input", SECOND)
+    page.click("#listen-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('render complete')",
+        timeout=120000)
+    page.wait_for_function(
+        "!document.getElementById('coach-audio').paused", timeout=5000)
+    assert page.evaluate("document.getElementById('base-audio').paused"), (
+        "Listen starts while the base player is still playing")
+    assert not o.errors, o.errors
+    o.close()
+
+
+REJECT_PLAY = """
+HTMLMediaElement.prototype.play = function () {
+  return Promise.reject(new DOMException('blocked', 'NotAllowedError'));
+};
+"""
+
+
+def test_blocked_playback_and_media_errors_are_reported(site, session):
+    o = _open(session, site, init_script=REJECT_PLAY)
+    page = o.page
+    page.click("#base-play-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('blocked automatic playback')",
+        timeout=60000)
+    assert "warn" in (page.locator("#coach-status").get_attribute("class") or "")
+    o.close()
+
+    o = _open(session, site)
+    page = o.page
+    _render(page, DIRECTIVE)
+    page.evaluate("document.getElementById('coach-audio').dispatchEvent(new Event('error'))")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('could not load')",
+        timeout=5000)
+    assert "warn" in (page.locator("#coach-status").get_attribute("class") or "")
+    assert not o.errors, o.errors
+    o.close()
+
+
+# --- 23. focus after Approve, and the old pair after approving ---
+
+def test_approve_moves_focus_to_export_and_play_base_clears_the_old_pair(site, session):
+    o = _open(session, site)
+    page = o.page
+    _render(page, DIRECTIVE)
+    page.focus("#commit-btn")
+    page.keyboard.press("Enter")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('approved')",
+        timeout=20000)
+    assert page.evaluate("document.activeElement.id") == "export-btn", (
+        "keyboard focus is lost after Approve")
+    assert page.locator("#coach-summary").is_visible()
+
+    page.click("#base-play-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('base ready')",
+        timeout=30000)
+    assert page.locator("#coach-summary").is_hidden()
+    assert page.locator("#decision").is_hidden()
+    assert page.locator("#base-player").is_visible()
+    assert page.locator("#coach-player").is_hidden()
+    assert page.locator("#coach-audio").get_attribute("src") is None
+    assert page.locator("#session-log .sess-row").count() == 1
+    assert "approved" in page.locator("#session-log .sess-row").inner_text()
+    assert page.input_value("#seed-select") == "bwv227.1.hosted.1.seed.yaml"
+    assert not o.errors, o.errors
+    o.close()
+
+
+# --- 24. unsupported speech stays disabled after another action ---
+
+def test_speak_stays_disabled_after_a_render_when_speech_is_unsupported(site, session):
+    o = _open(session, site, init_script=NO_SPEECH)
+    page = o.page
+    assert page.locator("#speak-btn").is_disabled()
+    _render(page, DIRECTIVE)
+    assert page.locator("#speak-btn").is_disabled(), (
+        "the unsupported Speak button was re-enabled after a render")
+    assert page.get_attribute("#speak-btn", "aria-disabled") == "true"
+    assert not o.errors, o.errors
+    o.close()

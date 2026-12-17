@@ -38,7 +38,7 @@
   .probe-detail summary { cursor:pointer; color:#58a6ff; font-size:.78rem; }
   .probe-detail table { margin-top:.4rem; }
   audio { width:100%; height:36px; }
-  .audio-note { color:#8b949e; font-size:.75rem; margin:.3rem 0 0; }
+  .audio-note { color:#8b949e; font-size:.75rem; margin:.3rem 0 0; overflow-wrap:anywhere; }
   .rev { margin-bottom:.8rem; }
   .rev:last-child { margin-bottom:0; }
   .rev-head { display:flex; gap:.6rem; align-items:baseline; margin-bottom:.2rem; }
@@ -175,7 +175,10 @@ function probePanel(probes, workId) {
       rows += `<div class="probe"><span>budget: ${c.param}</span><span class="${cls}">${txt}</span></div>`;
     }
   }
-  if (P.coverage) rows += `<div class="probe"><span>variation coverage</span><span>${P.coverage.exercised}/${P.coverage.total || 0}</span></div>`;
+  if (P.coverage) {
+    const covTotal = P.coverage.variation_points ?? P.coverage.total ?? 0;
+    rows += `<div class="probe"><span>variation coverage</span><span>${P.coverage.exercised}/${covTotal}</span></div>`;
+  }
   if (P.determinism) rows += `<div class="probe"><span>determinism</span><span class="${P.determinism.stable ? 'pass' : 'fail'}">${P.determinism.stable ? 'stable' : 'unstable'}</span></div>`;
   if (P.fidelity_guard) rows += `<div class="probe"><span>score fidelity</span><span class="${P.fidelity_guard.fidelity ? 'pass' : 'fail'}">${P.fidelity_guard.fidelity ? 'clean' : 'deviation'}</span></div>`;
   const delta = P.delta_curves && P.delta_curves.parts ? P.delta_curves.parts : {};
@@ -196,7 +199,7 @@ function audioPanel(workId, audio) {
   if (!revs) {
     return `<div class="card"><h3>Audio</h3>
       <audio controls preload="none" src="/audio/${workId}.wav"
-        onerror="this.parentElement.querySelector('.audio-note').textContent='not rendered yet — render with tools/muse_play'"></audio>
+        onerror="this.parentElement.querySelector('.audio-note').textContent='no audio file for this work is on this page — rendered audio is session-local; generate it locally with tools/muse_play'"></audio>
       <p class="audio-note"></p>
     </div>`;
   }
@@ -206,7 +209,7 @@ function audioPanel(workId, audio) {
         <span class="tag">${info.origin}</span>
         <span class="rev-meta">${info.duration_sec}s · ${info.notes} notes</span></div>
       <audio controls preload="none" src="/audio/${info.file}"
-        onerror="this.closest('.rev').querySelector('.audio-note').textContent='not rendered in this session — regenerate: tools/muse_audio (see docs/audio/README.md)'"></audio>
+        onerror="this.closest('.rev').querySelector('.audio-note').textContent='audio file not available on this page — rendered audio is session-local; generate it locally with tools/muse_audio (see docs/audio/README.md)'"></audio>
       <p class="audio-note"></p>
     </div>`).join('');
   return `<div class="card"><h3>Audio — seed revisions</h3>${players}</div>`;
@@ -394,19 +397,21 @@ function slug(s) { return String(s).replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-
       if (!(entry.work_id in growthByWork)) {
         growthByWork[entry.work_id] = await loadSafe(loadGrowth, entry.work_id);
       }
-      const growth = seenWork.has(entry.work_id) ? null : growthByWork[entry.work_id];
+      const firstOfWork = !seenWork.has(entry.work_id);
+      const growth = firstOfWork ? growthByWork[entry.work_id] : null;
+      const audioCard = firstOfWork ? audioPanel(entry.work_id, audio) : '';
       const directives = await loadSafe(loadJSON, `data/seeds/${entry.work_id}.directives.json`);
       const div = document.createElement('div');
       div.className = 'work';
       // Work-level anchor for the corpus tree's `#<file-id>` deep links
       // (docs/index.html). One per work: the first rendered revision wraps
       // the group, later revisions of the same work must not repeat the id.
-      if (!seenWork.has(entry.work_id)) {
+      if (firstOfWork) {
         seenWork.add(entry.work_id);
         div.id = `work-${slug(entry.work_id)}`;
       }
       div.innerHTML = `<details class="wb-rev" id="${anchorId}"${open}><summary>${label}</summary><h2>${entry.work_id} <span class="tag ok">${probes && probes.ok ? 'passing' : 'no probes'}</span></h2>
-        <div class="panel">${seedPanel(seed)}${probePanel(probes, entry.work_id)}${growthPanel(entry.work_id, growth)}${audioPanel(entry.work_id, audio)}</div>
+        <div class="panel">${seedPanel(seed)}${probePanel(probes, entry.work_id)}${growthPanel(entry.work_id, growth)}${audioCard}</div>
         ${rehearsalPanel(entry.work_id, directives, entry.file)}</details>`;
       container.appendChild(div);
       wireRehearsePane(div);

@@ -111,6 +111,18 @@ def test_audio_note_empty_until_error(server, session):
     assert note.count() == 1
 
 
+def test_audio_panels_are_not_repeated_and_fallback_is_clear(server, session):
+    page = _goto(server, session)
+    # The manifest has three bwv227.1 recordings; they belong under the work
+    # once, not repeated under every seed revision.
+    assert page.locator(".card audio").count() == 3
+    assert page.locator(".audio-note").count() == 3
+    page.evaluate(
+        "document.querySelector('.card audio').dispatchEvent(new Event('error'))")
+    note = page.locator(".audio-note").first.inner_text()
+    assert "session-local" in note and "generate it locally" in note, note
+
+
 def test_workbench_interactions_zero_console_errors(server, session):
     _goto(server, session)
     assert session.console_errors == [], (

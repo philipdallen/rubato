@@ -92,6 +92,18 @@ def test_workbench_zero_console_errors(server, session):
     )
 
 
+def test_probe_coverage_uses_variation_points_total(server, session):
+    """Probe artifacts carry variation_points, not total; v4 has 1/1 coverage."""
+    page = _goto(server, session)
+    page.evaluate("document.getElementById('rev-bwv227-1-v4').open = true")
+    row = page.locator("#rev-bwv227-1-v4 .probe", has_text="variation coverage")
+    assert row.count() == 1, "v4 coverage row missing"
+    text = row.inner_text()
+    assert "1/1" in text, f"wrong coverage denominator: {text!r}"
+    base = page.locator("#rev-bwv227-1-base .probe", has_text="variation coverage")
+    assert "0/0" in base.inner_text()
+
+
 def test_workbench_missing_probes_shows_fallback(server, session):
     """If probe JSON is absent, the page shows 'no probe artifact' (the
     failure mode the QA tests exist to catch — it must not be silent)."""

@@ -119,6 +119,7 @@ def generate_workbench(workbench_dir=None):
     seeds_out = os.path.join(wb, "data", "seeds")
     os.makedirs(seeds_out, exist_ok=True)
     index = {"seeds": []}
+    per_work = {}  # work_id -> {work, revisions[]} for the offline engine
     seeds_dir = os.path.join(REPO, "seeds")
     seen_content = {}  # sha256 of bytes -> index entry (content dedup, #273)
     for fname in sorted(os.listdir(seeds_dir)):
@@ -150,11 +151,102 @@ def generate_workbench(workbench_dir=None):
         }
         index["seeds"].append(entry)
         seen_content[digest] = entry
+        slot = per_work.setdefault(seed.work_id, {"work": work, "revisions": []})
+        slot["revisions"].append(_seed_payload(seed, fname))
     with open(os.path.join(seeds_out, "index.json"), "w") as fh:
         json.dump(index, fh, indent=1)
         fh.write("\n")
     _write_directives_artifacts(seeds_dir, seeds_out)
+    _write_offline_engine_data(wb, per_work)
     return index
+
+
+def _seed_payload(seed, fname):
+    """One seed revision as JSON — what the browser compiler needs.
+
+    The page cannot parse YAML and must not depend on the Python runner, so
+    the seed's knobs travel as data. Field names match the Seed dataclass.
+    """
+    return {
+        "file": fname,
+        "format_version": seed.format_version,
+        "title": seed.title,
+        "params": seed.params,
+        "philosophy": seed.philosophy,
+        "variation_points": seed.variation_points,
+        "assertions": seed.assertions,
+        "provenance": seed.provenance,
+    }
+
+
+def _score_payload(work, work_id):
+    """The minimum a browser needs to render sine audio and resolve bars:
+    notes (part, pitch, onset, duration), meter, tempo, ppq."""
+    parts = []
+    for p in work.parts:
+        parts.append({
+            "id": p.id,
+            "name": p.name,
+            "notes": [
+                {"pitch": n.pitch, "onset": n.onset, "duration": n.duration}
+                for n in p.notes
+                if n.pitch is not None and "unpitched" not in n.notations
+            ],
+        })
+    return {
+        "work_id": work_id,
+        "ppq": work.meta.ppq,
+        "duration_ticks": work.duration_ticks(),
+        "parts": parts,
+        "meter": [[t, num, den] for t, num, den in (work.maps.meter or [])],
+        "tempo": [[t, mbpm] for t, mbpm in (work.maps.tempo or [])],
+    }
+
+
+def _write_offline_engine_data(wb, per_work):
+    """docs/workbench/data/{eras.json, scores/*.json, seeds/*.seeds.json}.
+
+    The coaching console renders and compiles in the browser so it works on
+    the hosted static workbench (no Python runner). That needs the score
+    notes, the seed revisions and both budget tables as JSON. Deterministic.
+    """
+    from muse_budgets import ERA_DEFAULTS
+    from muse_seed.params import ERA_BUDGETS
+
+    data = os.path.join(wb, "data")
+    scores_out = os.path.join(data, "scores")
+    seeds_out = os.path.join(data, "seeds")
+    os.makedirs(scores_out, exist_ok=True)
+    eras = {
+        "compile": ERA_BUDGETS,
+        "probes": {
+            era: {
+                "tempo_bpm_min": b.tempo_bpm_min,
+                "tempo_bpm_max": b.tempo_bpm_max,
+                "dynamics_range": b.dynamics_range,
+                "chord_spread_max_ioi_pstdev": b.chord_spread_max_ioi_pstdev,
+                "provisional": b.provisional,
+            }
+            for era, b in ERA_DEFAULTS.items()
+        },
+    }
+    with open(os.path.join(data, "eras.json"), "w") as fh:
+        json.dump(eras, fh, indent=1, sort_keys=True)
+        fh.write("\n")
+    with open(os.path.join(scores_out, "index.json"), "w") as fh:
+        # The page fetches a score pack only for a work listed here, so an
+        # unseeded work never turns into a 404 in the console.
+        json.dump({"works": sorted(per_work)}, fh, indent=1, sort_keys=True)
+        fh.write("\n")
+    for work_id, slot in sorted(per_work.items()):
+        with open(os.path.join(scores_out, f"{work_id}.score.json"), "w") as fh:
+            json.dump(_score_payload(slot["work"], work_id), fh, indent=1,
+                      sort_keys=True)
+            fh.write("\n")
+        with open(os.path.join(seeds_out, f"{work_id}.seeds.json"), "w") as fh:
+            json.dump({"work_id": work_id, "revisions": slot["revisions"]}, fh,
+                      indent=1, sort_keys=True)
+            fh.write("\n")
 
 
 def _write_directives_artifacts(seeds_dir, seeds_out):

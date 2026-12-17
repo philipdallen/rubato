@@ -11,6 +11,7 @@ invents no new format semantics (R1 format-first review).
 
 from __future__ import annotations
 
+import bisect
 import copy
 import hashlib
 import os
@@ -253,6 +254,63 @@ def dry_run(directive: Directive, base_seed, era="baroque", work=None):
     from muse_probes.probes import probe_param_diff
     candidate = compile_directive(directive, base_seed, era, work)
     return candidate, probe_param_diff(candidate, base_seed)
+
+
+def _where(directive, work):
+    """The region in the conductor's terms: a bar span, a label, or the work."""
+    if directive.region_label:
+        return f"at {directive.region_label}"
+    if not directive.region:
+        return "whole work"
+    start, end = directive.region
+    if work is None:
+        return f"ticks {start}–{end}"
+    onsets = bar_onsets(work)
+    first = bisect.bisect_right(onsets, start)      # 1-based bar containing start
+    last = bisect.bisect_right(onsets, max(start, end - 1))
+    first = max(1, first)
+    last = max(first, last)
+    return f"bar {first}" if first == last else f"bars {first}–{last}"
+
+
+def describe_directive(directive: Directive, work=None):
+    """Plain-language lines: what a conductor will hear change.
+
+    The compiled diff says which knobs turned (``params``,
+    ``variation_points``); that is not a sentence anyone can act on. This
+    turns the parsed directive back into the words it was given in — the
+    line the coaching console shows above the probe tables.
+    """
+    where = _where(directive, work)
+    degree = directive.degree if directive.degree is not None else 0.1
+    pct = f"{round(degree * 100)}%"
+    if directive.verb == "rebalance":
+        parts = ", ".join(directive.parts) if directive.parts else "all parts"
+        if directive.direction > 0:
+            what = f"{parts} louder ({pct} gain shift)"
+        elif directive.direction < 0:
+            what = f"{parts} quieter ({pct} gain shift)"
+        else:
+            what = f"{parts} rebalanced ({pct} gain shift)"
+        return [f"{where}: {what}"]
+    if directive.verb == "phrase":
+        return [f"{where}: the tempo eases and returns — a phrase-shaped breath"]
+    if directive.verb == "tempo_arch":
+        return [{
+            "wider": "the tempo arch widens — slower troughs, faster peaks",
+            "narrower": "the tempo arch narrows — the tempo swings less",
+            "settle": "the tempo settles — the arch flattens toward the pulse",
+        }[directive.shape or "wider"]]
+    if directive.verb == "rubato":
+        # The compiler reads a neutral direction as "more" (see _apply_rubato).
+        if directive.direction < 0:
+            return ["less rubato — tighter, more even note onsets"]
+        return ["more rubato — looser, more flexible note onsets"]
+    if directive.verb == "hold":
+        # The compiled assertion is work-wide; naming the region here would
+        # promise a locality the compiler does not implement.
+        return ["tempo held inside a narrow band"]
+    return [f"{directive.verb}: directive compiled"]
 
 
 def commit_directive(directive: Directive, base_seed_path: str, slug: str,

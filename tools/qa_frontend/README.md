@@ -46,6 +46,37 @@ is a one-time environment cost; CI caches it). Live count:
   (`test_anchor_fragments.py` — #313)
 - every served page fits a six-width sweep (320/375/768/900/1024/1280) with
   the offending element named on failure (`test_mobile_widths.py` — #314)
+- the coaching console's whole loop, in a real browser against the real
+  runner on one origin: the score opens (piano-roll image loads, follows the
+  work, falls back when a work has no image), Play base returns a real WAV,
+  a typed or spoken comment renders base + coached audio with the difference
+  explained and byte-different WAVs, Approve issues the commit path and
+  reports what was written, Continue coaching writes nothing and keeps the
+  round, every control has a hover/focus tooltip inside the viewport, the
+  samples tier explains a missing sample root, and no console errors
+  (`test_workbench_coach_console.py`)
+- the same console on a **static host** — `docs/` over a plain HTTP server,
+  so there is no `/api/run`, no sample library and no key, like the Cloudflare
+  Worker that serves the hosted workbench: Play base and Render synthesise
+  sine audio in the page, a typed or spoken comment comes back with the
+  base/coached comparison and the change sentence, Approve saves the
+  directive, revision and session log in `localStorage` and a reload keeps
+  them, Continue writes nothing, the samples tier says what it needs, an
+  invalid comment makes no request at all, and the page's engine is checked
+  for parity against the Python compiler, scorer and renderer
+  (`test_workbench_coach_hosted.py`)
+- the console's first-run UX on that static host: one plain line saying
+  coaching runs and saves in this browser, a seven-step ordered flow whose
+  chips follow the conductor (base → write → render → listen → approve →
+  export), invalid comments that name the mistake and the fix inline with no
+  request, the approved state visible beside the seed picker and in the
+  session log and still there after a reload, no runner or Python wording
+  anywhere in the static page, no sideways scroll and no clipped control at
+  420 px, and a Tab order that follows the flow with labelled Base/Coached
+  players (`test_workbench_coach_hosted.py`)
+
+Screenshots of the page before and after that UX pass, at 1280 px and 420 px,
+are in `docs/workbench/screenshots/`.
 
 ## Mobile overflow: the shared helper
 

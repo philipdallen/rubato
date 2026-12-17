@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Muse coaching sessions</title>
+<title>Muse coaching console</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root { color-scheme: dark; }
@@ -21,28 +21,110 @@
   table { border-collapse:collapse; width:100%; font-size:.78rem; }
   td, th { padding:.3rem .5rem; text-align:left; border-bottom:1px solid #21262d; }
   th { color:#8b949e; }
-  .controls { display:flex; gap:1rem; align-items:center; margin:1rem 0; padding:.75rem 1rem; background:#161b22; border:1px solid #30363d; border-radius:8px; flex-wrap:wrap; }
-  .controls select, .controls button { background:#0d1117; color:#c9d1d9; border:1px solid #30363d; border-radius:6px; padding:.3rem .6rem; font:inherit; }
-  .controls button { cursor:pointer; color:#58a6ff; border-color:#58a6ff; }
-  .controls button:hover { background:#58a6ff; color:#0d1117; }
+  .controls { display:grid; grid-template-columns:2fr 2fr 1fr; gap:.7rem 1rem;
+    align-items:start; margin:1rem 0; padding:.75rem 1rem; background:#161b22;
+    border:1px solid #30363d; border-radius:8px; }
+  .controls .field { display:flex; flex-direction:column; gap:.25rem; min-width:0; }
+  .controls label { font-size:.78rem; color:#8b949e; }
+  .controls select, .controls button { background:#0d1117; color:#c9d1d9; border:1px solid #30363d; border-radius:6px; padding:.3rem .6rem; font:inherit; max-width:100%; }
+  .controls select { min-width:0; width:100%; }
+  .controls .note { grid-column:1 / -1; }
+  .controls .tag { align-self:flex-start; }
+  @media (max-width: 900px) { .controls { grid-template-columns:1fr; } }
   .coach textarea { width:100%; box-sizing:border-box; background:#0d1117; color:#c9d1d9;
     border:1px solid #30363d; border-radius:6px; padding:.4rem;
-    font:inherit; font-size:.78rem; min-height:3.4rem; resize:vertical; }
-  .coach-actions { display:flex; gap:.4rem; margin:.5rem 0; flex-wrap:wrap; }
-  .coach-actions button { background:#21262d; color:#c9d1d9; border:1px solid #30363d;
-    border-radius:6px; padding:.3rem .7rem; cursor:pointer; font:inherit; font-size:.75rem; }
-  .coach-actions button:hover { border-color:#58a6ff; color:#58a6ff; }
+    font:inherit; font-size:.78rem; min-height:4.2rem; resize:vertical; }
+  .coach-actions { display:flex; gap:.4rem; margin:.5rem 0; flex-wrap:wrap; align-items:center; }
+  .coach-actions button, .coach-actions select { background:#21262d; color:#c9d1d9; border:1px solid #30363d;
+    border-radius:6px; padding:.3rem .7rem; cursor:pointer; font:inherit; font-size:.75rem; max-width:100%; }
+  .coach-actions button:hover:not(:disabled) { border-color:#58a6ff; color:#58a6ff; }
   .coach-actions button.primary { border-color:#58a6ff; color:#58a6ff; }
-  .coach-status { font-size:.75rem; color:#8b949e; margin:.3rem 0; }
-  .split { display:grid; grid-template-columns: 1fr 1fr; gap:1rem; }
+  .coach-actions button.primary:hover:not(:disabled) { background:#58a6ff; color:#0d1117; }
+  .coach-actions button:disabled { opacity:.45; cursor:not-allowed; }
+  .coach-status { font-size:.78rem; color:#c9d1d9; margin:.45rem 0; min-height:1.2em; }
+  .coach-status.warn { color:#d29922; }
+  .hint { font-size:.72rem; color:#8b949e; margin:.2rem 0 .5rem; line-height:1.4; }
+  .split { display:grid; grid-template-columns: 1fr 1fr; gap:1rem; align-items:start; }
   @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
   .split > * { min-width: 0; }
   .probe { display:flex; justify-content:space-between; padding:.25rem 0; font-size:.8rem; border-bottom:1px dashed #21262d; }
   .probe:last-child { border-bottom:none; }
   .sess-row { display:flex; gap:.6rem; align-items:baseline; padding:.3rem 0; font-size:.78rem; border-bottom:1px dashed #21262d; }
   .sess-row:last-child { border-bottom:none; }
+  .sess-row:focus-visible { outline:2px solid #58a6ff; outline-offset:2px; }
   .sess-text { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .sess-meta { color:#8b949e; font-size:.72rem; white-space:nowrap; }
+  .sess-meta { color:#8b949e; font-size:.72rem; white-space:nowrap; max-width:45%; overflow:hidden; text-overflow:ellipsis; }
+
+  /* score panel */
+  #score-figure { margin:0; background:#0d1117; border:1px solid #30363d; border-radius:6px; padding:.5rem; }
+  #score-figure:focus-visible { outline:2px solid #58a6ff; outline-offset:2px; }
+  #score-image { display:block; width:100%; height:auto; max-width:100%; border-radius:4px; background:#0d1117; }
+  #score-image[hidden] { display:none; }
+  #score-caption { margin-top:.4rem; font-size:.74rem; color:#8b949e; line-height:1.4; }
+  .score-fallback { color:#d29922; font-size:.78rem; padding:.8rem .5rem; border:1px dashed #30363d; border-radius:6px; }
+  .score-fallback[hidden] { display:none; }
+
+  /* the round: summary, players, decision */
+  #coach-summary { margin:.6rem 0; padding:.6rem .75rem; background:#0d1117; border:1px solid #30363d; border-radius:6px; }
+  #coach-summary[hidden] { display:none; }
+  .summary-head { margin:0 0 .3rem; font-size:.8rem; color:#f0f6fc; }
+  .summary-list { margin:0 0 .4rem; padding-left:1.1rem; font-size:.78rem; color:#c9d1d9; }
+  .summary-list li { margin:.15rem 0; }
+  #coach-preview { max-width:100%; overflow-x:auto; }
+  .players { display:flex; flex-direction:column; gap:.5rem; margin:.6rem 0; }
+  .players[hidden] { display:none; }
+  .player label { display:block; font-size:.75rem; color:#8b949e; margin-bottom:.2rem; }
+  .player audio { width:100%; max-width:100%; box-sizing:border-box; }
+  .decision { margin-top:.6rem; padding:.6rem .75rem; border:1px solid #58a6ff; border-radius:6px; background:#0d1117; }
+  .decision[hidden] { display:none; }
+  .coach-actions[hidden] { display:none; }
+
+  /* the flow: one line of what this page does, then the ordered steps */
+  .lede { margin:.2rem 0 .4rem; font-size:.82rem; color:#c9d1d9; max-width:70ch; }
+  .lede strong { color:#f0f6fc; }
+  .flow { list-style:none; display:flex; flex-wrap:wrap; gap:.35rem; padding:0; margin:.5rem 0 1rem; }
+  .flow li { font-size:.72rem; color:#8b949e; background:#161b22; border:1px solid #30363d;
+    border-radius:999px; padding:.2rem .6rem; white-space:nowrap; }
+  .flow li[data-state="current"] { border-color:#58a6ff; color:#f0f6fc; }
+  .flow li[data-state="done"] { border-color:#238636; color:#3fb950; }
+  .flow li[data-state="done"]::before { content:"✓ "; }
+  .flow li[data-state="current"]::before { content:"→ "; }
+  .step + .step { margin-top:1.1rem; padding-top:.9rem; border-top:1px solid #21262d; }
+  .step-head { margin:0 0 .3rem; font-size:.78rem; color:#c9d1d9; font-weight:600; }
+  .coach-error { margin:.4rem 0 0; padding:.45rem .6rem; font-size:.76rem; line-height:1.4;
+    color:#ffb4a8; background:#2d1416; border:1px solid #f85149; border-radius:6px; }
+  .coach-error[hidden] { display:none; }
+  .save-state { font-size:.76rem; color:#8b949e; margin:.3rem 0 .5rem; line-height:1.4; }
+  .save-state.saved { color:#3fb950; }
+  .tag.ok::before { content:"✓ "; }
+
+  /* keyboard: every control shows where the focus is */
+  a:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-visible,
+  audio:focus-visible, [tabindex]:focus-visible {
+    outline:2px solid #58a6ff; outline-offset:2px; border-radius:6px; }
+
+  @media (max-width: 560px) {
+    body { padding:1rem .75rem; }
+    h1 { font-size:1.15rem; }
+    .lede { font-size:.78rem; }
+    .controls { gap:.45rem .6rem; padding:.6rem .7rem; }
+    .controls label { flex:0 0 100%; margin-bottom:-.2rem; }
+    .controls select { width:100%; }
+    .card { padding:.75rem; }
+    .coach-actions button, .coach-actions select { flex:1 1 auto; }
+    .players .player audio { min-width:0; }
+    table { font-size:.72rem; }
+    td, th { padding:.25rem .3rem; }
+    .sess-row { flex-wrap:wrap; }
+    .sess-meta { max-width:100%; white-space:normal; }
+  }
+
+  /* tooltips: one fixed-position node, so no card can clip it */
+  #tooltip { position:fixed; z-index:9999; box-sizing:border-box; max-width:min(320px, calc(100vw - 16px));
+    background:#1f2733; color:#e6edf3; border:1px solid #58a6ff; border-radius:6px;
+    padding:.45rem .6rem; font-size:.72rem; line-height:1.4;
+    box-shadow:0 4px 16px rgba(0,0,0,.55); pointer-events:none; }
+  #tooltip[hidden] { display:none; }
 
   /* site-nav - shared QA surface nav (issue #304). The markup and CSS are
      identical on every page; test_workbench_nav pins the drift. */
@@ -56,7 +138,19 @@
 </head>
 <body>
 <h1>Coaching sessions</h1>
-<p class="tag">QA-only, static. A rehearsal session: directives tried against one seed, each with its score.</p>
+<p class="lede" id="mode-note">Coaching runs in this browser and saves in this browser —
+nothing is uploaded, and nothing is written to git.</p>
+<p class="tag">Open a score, hear the seed, comment by typing or speaking, hear the
+difference, then approve it or keep coaching.</p>
+<ol class="flow" id="flow-steps" aria-label="the coaching steps, in order">
+  <li data-step="seed">1 · Pick a seed revision</li>
+  <li data-step="base">2 · Play the base</li>
+  <li data-step="write">3 · Write a directive</li>
+  <li data-step="render">4 · Render the coaching</li>
+  <li data-step="listen">5 · Listen to the coached take</li>
+  <li data-step="approve">6 · Approve or keep coaching</li>
+  <li data-step="export">7 · Export the session</li>
+</ol>
 <nav class="site-nav" aria-label="Muse QA surfaces">
   <a class="sn-root" href="/index.html">Muse QA</a>
   <a href="/explorer/">Corpus explorer</a>
@@ -68,61 +162,915 @@
 </nav>
 
 <div class="controls">
-  <label>work:
-    <select id="work-select" aria-label="work"></select>
-  </label>
-  <label>seed revision:
-    <select id="seed-select" aria-label="seed revision"></select>
-  </label>
-  <label>era budget:
-    <select id="era-select" aria-label="era budget">
+  <div class="field">
+    <label for="work-select">work</label>
+    <select id="work-select" aria-label="work"
+      data-tip="Work: the piece being coached. Changing it opens that work's score. The score is the fixed text — coaching changes how it is played, never the notes."></select>
+  </div>
+  <div class="field">
+    <label for="seed-select">seed revision</label>
+    <select id="seed-select" aria-label="seed revision"
+      data-tip="Seed revision: the interpretive seed your comment is applied to. The first entry is the base the page shipped with; later entries are rounds you approved, kept in this browser. Picking one writes nothing."></select>
+    <span class="tag" id="seed-badge">…</span>
+  </div>
+  <div class="field">
+    <label for="era-select">era budget</label>
+    <select id="era-select" aria-label="era budget"
+      data-tip="Era budget: how far the style may move tempo, dynamics and rubato. Baroque stays strict, romantic allows wider swings. It bounds the compiler, so a comment cannot overstep the era.">
       <option value="baroque">baroque</option>
       <option value="classical">classical</option>
       <option value="romantic">romantic</option>
     </select>
-  </label>
+  </div>
   <span class="note" id="base-note"></span>
 </div>
 
 <div class="split">
-  <div class="card coach" id="coach-card">
-    <h3>Rehearse — directive</h3>
-    <textarea id="directive-input" aria-label="rehearsal directive"
-      placeholder="phrase: quieter at bar 8"></textarea>
-    <div class="coach-actions">
-      <button id="dry-run-btn">Dry run</button>
-      <button id="score-btn" class="primary">Score</button>
-      <button id="listen-btn" class="primary">Listen</button>
-      <select id="listen-tier" aria-label="render tier">
-        <option value="sine">sine (fast)</option>
-        <option value="samples" selected>samples (quality)</option>
-      </select>
-      <button id="commit-btn">Commit</button>
-      <button id="discard-btn">Discard</button>
+  <section class="card" id="score-card">
+    <h3>Score</h3>
+    <figure id="score-figure" tabindex="0" aria-label="Score of the selected work"
+      data-tip="Score: the selected work as fixed text — its piano roll, parts and note count. Read-only: the score never changes, only the performance you coach.">
+      <img id="score-image" alt="" hidden>
+      <div id="score-fallback" class="score-fallback" hidden></div>
+      <figcaption id="score-caption">loading the score…</figcaption>
+    </figure>
+    <p class="note" id="score-meta"></p>
+  </section>
+
+  <section class="card coach" id="coach-card">
+    <h3>Comment and render</h3>
+    <p class="coach-status" id="coach-status" role="status" aria-live="polite">Step 1 is
+    done — the score is open. Step 2: play the base to hear the seed as it stands.</p>
+
+    <div class="step" id="step-base">
+      <h4 class="step-head">2 · Play the base</h4>
+      <p class="hint">The “before”: the seed with no comment applied. It plays in the
+      Base player under step 5.</p>
+      <div class="coach-actions">
+        <button id="base-play-btn"
+          data-tip="Play base: renders the selected seed with no comment and plays it. Writes only a temporary WAV, not the repo.">Play base</button>
+      </div>
     </div>
-    <p class="coach-status note" id="coach-status">dry run previews the param diff; score runs the
-    probe set on the candidate; listen renders the candidate to audio — all three write
-    nothing but the render's WAV; only Commit persists.</p>
-    <div id="coach-preview"></div>
-    <audio id="coach-audio" controls preload="none" style="width:100%; display:none; margin-top:.5rem;"></audio>
-  </div>
-  <div class="card" id="study-card">
+
+    <div class="step" id="step-write">
+      <h4 class="step-head">3 · Write a directive</h4>
+      <p class="hint" id="directive-hint">One comment, one verb, in plain words — for example
+      <code>phrase: quieter at bar 8</code>. Verbs: rebalance, phrase, tempo_arch, rubato, hold.
+      Hover the box for an example of each. Nothing is sent until you press Render or Listen.</p>
+      <textarea id="directive-input" aria-label="rehearsal comment"
+        aria-describedby="directive-hint directive-error" aria-invalid="false"
+        data-tip="Your comment, in the conductor's words. One verb per comment. Examples — rebalance: bring P4 up at bar 5 · phrase: quieter at bar 8 · tempo_arch: wider · rubato: more · hold: ticks 0-480. Typing writes nothing; Render and Approve are the actions that do anything."></textarea>
+      <p class="coach-error" id="directive-error" role="alert" hidden></p>
+      <div class="coach-actions">
+        <button id="speak-btn" aria-pressed="false"
+          data-tip="Speak: turns your microphone on and writes what you say into the comment box, where you can edit it. Click again to stop. It sends nothing — you still choose Render or Listen.">Speak</button>
+        <span class="note" id="speech-hint">speech writes into the box; it never submits.</span>
+      </div>
+    </div>
+
+    <div class="step" id="step-render">
+      <h4 class="step-head">4 · Render the coaching</h4>
+      <div class="coach-actions">
+        <button id="render-btn" class="primary"
+          data-tip="Render coaching: renders the base and the coached version, scores the change, and plays both back. Writes only temporary WAVs, not the repo.">Render coaching</button>
+        <button id="dry-run-btn"
+          data-tip="Dry run: shows which seed parameters your comment turns, without audio or probes. Writes nothing.">Dry run</button>
+        <button id="score-btn"
+          data-tip="Score: compares the probes for the base and the coached seed — budget fit, assertions, coverage, the gate. Writes nothing.">Score</button>
+        <button id="listen-btn"
+          data-tip="Listen: renders your comment as audio. Writes only a temporary WAV, not the repo.">Listen</button>
+        <select id="listen-tier" aria-label="render tier"
+          data-tip="Render tier: sine is the instant stand-in that needs no setup; samples uses the sampled instrument library and needs the sample root configured on the runner.">
+          <option value="sine">sine (fast)</option>
+          <option value="samples">samples (quality)</option>
+        </select>
+        <button id="discard-btn"
+          data-tip="Discard: clears the comment box and the preview. Writes nothing; the session log keeps what you already rendered.">Discard</button>
+      </div>
+    </div>
+
+    <div class="step" id="step-listen">
+      <h4 class="step-head">5 · Listen to the coached take</h4>
+      <div id="coach-summary" hidden></div>
+      <div id="coach-preview"></div>
+      <div class="players" id="players" hidden>
+        <div class="player">
+          <label id="base-audio-label" for="base-audio">Base — the seed as it stands</label>
+          <audio id="base-audio" controls preload="none" aria-labelledby="base-audio-label"
+            data-tip="Base player: the selected seed with no comment applied. Rendering it writes only a temporary WAV."></audio>
+        </div>
+        <div class="player">
+          <label id="coach-audio-label" for="coach-audio">Coached — your comment applied</label>
+          <audio id="coach-audio" controls preload="none" aria-labelledby="coach-audio-label"
+            data-tip="Coached player: the seed with your comment compiled in. Rendering it writes only a temporary WAV."></audio>
+        </div>
+      </div>
+      <div class="coach-actions">
+        <button id="compare-btn"
+          data-tip="Play both: plays the base, then the coached render, so you can hear the difference in one go. Writes nothing.">Play both</button>
+      </div>
+    </div>
+
+    <div class="step" id="step-approve">
+      <h4 class="step-head">6 · Approve or keep coaching</h4>
+      <div class="decision" id="decision" hidden>
+        <p class="note" id="decision-note">Two ways on. Approve saves this comment and its
+        revision to the repository. Continue coaching keeps this round as not approved,
+        clears the box and leaves the base seed alone, so the next comment is a fresh
+        alternative.</p>
+        <div class="coach-actions" id="decision-actions">
+          <button id="commit-btn" class="primary"
+            data-tip="Approve (Commit): saves this comment and its compiled revision to the repository. This is the only button on this page that writes to the repo.">Approve (Commit)</button>
+          <button id="continue-btn"
+            data-tip="Continue coaching: keeps this round in the session log as not approved, clears the comment box and leaves the base seed unchanged. Writes nothing.">Continue coaching</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="split">
+  <section class="card" id="study-card">
     <h3>Study — committed directive log</h3>
     <div id="study-log"><p class="note">no directives committed yet</p></div>
-  </div>
+  </section>
+  <section class="card">
+    <h3>7 · Session log and export</h3>
+    <p class="save-state" id="save-state">Nothing approved yet — approvals are saved in
+    this browser and survive a reload.</p>
+    <div id="session-log" role="list" aria-label="session rounds"><p class="note">no rounds this session — render a comment to start one.</p></div>
+    <div class="coach-actions">
+      <button id="export-btn"
+        data-tip="Export session JSON: downloads every round this session — comment, what changed, approved or not — as a JSON file. Writes nothing to the repo.">Export session JSON</button>
+      <button id="clear-btn"
+        data-tip="Clear session: empties the session log on this page. Writes nothing; exported JSON is the only record kept.">Clear session</button>
+    </div>
+    <p class="note" id="session-note">the log lives in this page only; export it to keep a
+    record. Approving a comment writes the directive file + revision to the repo; the log
+    itself is never committed.</p>
+  </section>
 </div>
 
-<div class="card">
-  <h3>Session log</h3>
-  <div id="session-log"><p class="note">no attempts this session — dry run or score a directive to log one.</p></div>
-  <div class="coach-actions">
-    <button id="export-btn">Export session JSON</button>
-    <button id="clear-btn">Clear session</button>
-  </div>
-  <p class="note">the log lives in this page only; export it to keep a record. Committing a
-  directive writes the directive file + revision to the repo; the log itself is never committed.</p>
-</div>
+<div id="tooltip" role="tooltip" hidden></div>
 
+<script id="coach-engine">
+/**
+ * CoachEngine — the coaching loop with no Python behind it.
+ *
+ * The hosted workbench is a static site on Cloudflare Workers: no runner, no
+ * /api/run, no key. Everything the runner does for a coaching round is
+ * deterministic given (score, seed, directive), so it ports to the browser:
+ *
+ *   parseDirective    mirrors muse_rehearse.rehearse.parse_directive
+ *   compileDirective  mirrors compile_directive (same knobs, same rounding)
+ *   describeDirective mirrors describe_directive (the conductor's sentence)
+ *   scoreSeed         mirrors muse_probes.compute_probes (budget/assertions/
+ *                     coverage/fidelity/determinism) for the seed-vs-base view
+ *   renderSeed        mirrors muse_audio.render_seed tier=sine through
+ *                     muse_render: 44.1 kHz mono, envelope at pitch, the
+ *                     seed's tempo map, part gains and fixed-seed rubato
+ *
+ * Parity with the Python path is pinned by tests/test_workbench_coach_hosted.py.
+ * Pure functions only: no DOM, no network, no globals — so the same source can
+ * be evaluated in Node or in a page for comparison.
+ */
+const CoachEngine = (function () {
+  'use strict';
+
+  const VERBS = ['rebalance', 'phrase', 'tempo_arch', 'rubato', 'hold'];
+  const DIRECTIONS = [
+    ['up', 1], ['louder', 1], ['bring', 1], ['lean-in', 1],
+    ['down', -1], ['quieter', -1], ['back-off', -1], ['broader', -1],
+  ];
+  const REGION_RE = /(?:region|at|into|on|ticks?)\s+(\d+)(?:\s*[-–]\s*(\d+))?/;
+  const BAR_RE = /\bbars?\s+(\d+)(?:\s*[-–]\s*(\d+))?/i;
+  const PART_RE = /\b(P\d+|celli?|violin[s]?|viola[s]?|horn[s]?|flute[s]?|oboe[s]?|bass(?:es)?|soprano|alto|tenor)\b/gi;
+  const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+  const SR = 44100;
+  const ARCH_POINTS = 8;
+  const FLEX_SAMPLES = 16;
+  const RUBATO_SEED = 0xC0AC4;
+
+  class DirectiveError extends Error {
+    constructor(message) {
+      super(message);
+      this.name = 'DirectiveError';
+    }
+  }
+
+  // Python's round(): ties to even, unlike Math.round (ties up).
+  function pyRound(x, nd) {
+    if (nd === undefined) {
+      const f = Math.floor(x);
+      const diff = x - f;
+      if (diff > 0.5) return f + 1;
+      if (diff < 0.5) return f;
+      return f % 2 === 0 ? f : f + 1;
+    }
+    const m = Math.pow(10, nd);
+    return pyRound(x * m) / m;
+  }
+
+  function deepCopy(v) { return JSON.parse(JSON.stringify(v)); }
+
+  function pyRepr(v) {
+    return Array.isArray(v)
+      ? '[' + v.map((x) => `'${x}'`).join(', ') + ']'
+      : `'${v}'`;
+  }
+
+  function escapeRe(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+  // --- score geometry ---
+
+  function barOnsets(work) {
+    const meter = (work && work.meter) || [];
+    if (!meter.length) {
+      throw new DirectiveError(
+        'work carries no meter map — bar references can\'t be resolved '
+        + '(degenerate MIDI with no time signature)');
+    }
+    const ppq = work.ppq;
+    const sorted = meter.slice().sort((a, b) => a[0] - b[0]);
+    const onsets = [0];
+    let cursor = 0;
+    for (let i = 0; i < sorted.length; i++) {
+      const [tick, num, den] = sorted[i];
+      const nextTick = i + 1 < sorted.length ? sorted[i + 1][0] : work.duration_ticks;
+      const ticksPerBar = pyRound(num * (4 / den) * ppq);
+      if (ticksPerBar <= 0) continue;
+      while (cursor + ticksPerBar <= nextTick) {
+        cursor += ticksPerBar;
+        onsets.push(cursor);
+      }
+    }
+    return onsets;
+  }
+
+  function knownParts(seed, work) {
+    const known = new Set();
+    for (const p of (work && work.parts) || []) known.add(p.id);
+    const gains = (seed && seed.params && seed.params.part_gains) || {};
+    for (const k of Object.keys(gains)) known.add(k);
+    return known;
+  }
+
+  // --- parse ---
+
+  function parseRegion(rest, seed, work) {
+    const bar = BAR_RE.exec(rest);
+    if (bar) {
+      if (!work) {
+        throw new DirectiveError('bar reference needs the work loaded (no meter map without it)');
+      }
+      const startBar = parseInt(bar[1], 10);
+      const endBar = bar[2] ? parseInt(bar[2], 10) : startBar;
+      const onsets = barOnsets(work);
+      if (startBar < 1 || startBar > onsets.length) {
+        throw new DirectiveError(
+          `bar ${startBar} out of range; the work has ${onsets.length} bars`);
+      }
+      const startTick = onsets[startBar - 1];
+      const endTick = endBar < onsets.length ? onsets[endBar] : work.duration_ticks;
+      return { region: [startTick, endTick], label: '' };
+    }
+    const label = matchVariationLabel(rest, seed);
+    if (label) return { region: null, label };
+    const m = REGION_RE.exec(rest);
+    if (m) {
+      const start = parseInt(m[1], 10);
+      const end = m[2] ? parseInt(m[2], 10) : start + 1;
+      return { region: [start, end], label: '' };
+    }
+    return { region: null, label: '' };
+  }
+
+  function matchVariationLabel(rest, seed) {
+    for (const vp of (seed && seed.variation_points) || []) {
+      const label = vp && vp.label;
+      if (label && new RegExp('\\b' + escapeRe(label) + '\\b', 'i').test(rest)) return label;
+    }
+    return '';
+  }
+
+  function parseParts(rest, seed, work) {
+    const found = rest.match(PART_RE) || [];
+    if (!found.length) return [];
+    const known = knownParts(seed, work);
+    if (known.size) {
+      const bad = found.filter((p) => /^P\d+$/.test(p) && !known.has(p));
+      if (bad.length) {
+        throw new DirectiveError(
+          `unknown part(s) ${pyRepr(bad)}; the work has ${pyRepr([...known].sort())}`);
+      }
+    }
+    return found;
+  }
+
+  function parseDirection(rest) {
+    let degree = null;
+    const pct = /(\d+(?:\.\d+)?)\s*%/.exec(rest);
+    if (pct) degree = Math.min(1.0, parseFloat(pct[1]) / 100.0);
+    // The LAST direction word wins: "bring P4 down" is down, not bring.
+    let bestPos = -1;
+    let bestSign = 0;
+    for (const [word, sign] of DIRECTIONS) {
+      const re = new RegExp('\\b' + escapeRe(word) + '\\b', 'gi');
+      let m;
+      while ((m = re.exec(rest)) !== null) {
+        if (m.index > bestPos) { bestPos = m.index; bestSign = sign; }
+      }
+    }
+    return { direction: bestSign, degree };
+  }
+
+  function parseShape(rest) {
+    for (const shape of ['wider', 'narrower', 'settle']) {
+      if (new RegExp('\\b' + shape + '\\b', 'i').test(rest)) return shape;
+    }
+    return 'wider';
+  }
+
+  function parseDirective(text, seed, work) {
+    const raw = String(text == null ? '' : text).trim();
+    if (!raw) throw new DirectiveError('empty directive');
+    const head = raw.split(':')[0].trim().split(/\s+/)[0] || '';
+    const first = head.toLowerCase().replace(/:+$/, '');
+    if (!VERBS.includes(first)) {
+      throw new DirectiveError(
+        `unknown verb ${pyRepr(first)}; valid verbs: ${VERBS.join(', ')}`);
+    }
+    const rest = raw.slice(first.length).replace(/^[:\s]+/, '').trim();
+    for (const v of VERBS) {
+      if (v !== first && new RegExp('\\b' + v + '\\b').test(rest)) {
+        throw new DirectiveError(
+          `one verb per directive; found ${pyRepr(first)} and ${pyRepr(v)} — `
+          + 'split into two directives');
+      }
+    }
+    const d = { verb: first, text: raw, parts: [], direction: 0, region: null,
+                regionLabel: '', shape: '', degree: null };
+    const region = parseRegion(rest, seed, work);
+    d.region = region.region;
+    d.regionLabel = region.label;
+    d.parts = parseParts(rest, seed, work);
+    const dir = parseDirection(rest);
+    d.direction = dir.direction;
+    d.degree = dir.degree;
+    if (first === 'tempo_arch') d.shape = parseShape(rest);
+    return d;
+  }
+
+  // --- compile ---
+
+  function degreeOr(d, fallback) { return d.degree === null || d.degree === undefined ? fallback : d.degree; }
+
+  function compileDirective(directive, seed, era, work, eras) {
+    const budgets = (eras && eras.compile) || {};
+    const budget = budgets[era] || budgets.baroque || { tempo_pct: 0.25, chord_spread_ms: 16 };
+    const cand = deepCopy(seed);
+    cand.params = cand.params || {};
+    cand.variation_points = cand.variation_points || [];
+    cand.assertions = cand.assertions || {};
+    if (directive.verb === 'rebalance') {
+      const gains = cand.params.part_gains = cand.params.part_gains || {};
+      const delta = degreeOr(directive, 0.1) * (directive.direction || 1.0);
+      for (const part of (directive.parts.length ? directive.parts : ['all'])) {
+        const base = gains[part] === undefined ? 1.0 : gains[part];
+        gains[part] = pyRound(Math.max(0.0, Math.min(2.0, base + delta)), 3);
+      }
+    } else if (directive.verb === 'phrase') {
+      let region = directive.region ? directive.region.slice() : null;
+      if (region === null) {
+        const extent = work ? work.duration_ticks : 1;
+        region = [0, Math.max(1, extent)];
+      }
+      const vp = { region, kind: 'tempo_flex', budget: degreeOr(directive, 0.2), assertions: {} };
+      if (directive.regionLabel) vp.label = directive.regionLabel;
+      cand.variation_points = cand.variation_points.concat([vp]);
+    } else if (directive.verb === 'tempo_arch') {
+      const tempo = cand.params.tempo = cand.params.tempo || {};
+      const def = tempo.default_bpm === undefined ? 96 : tempo.default_bpm;
+      const nominal = budget.tempo_pct * def;
+      let widen = 1.0 + degreeOr(directive, 0.1) * (directive.shape === 'wider' ? 1.0 : -0.5);
+      if (directive.shape === 'settle') widen = 1.0 - degreeOr(directive, 0.1);
+      tempo.min_bpm = Math.max(30, pyRound(def - nominal * widen));
+      tempo.max_bpm = Math.min(300, pyRound(def + nominal * widen));
+    } else if (directive.verb === 'rubato') {
+      const art = cand.params.articulation = cand.params.articulation || {};
+      const base = art.rubato_pstdev_ms || budget.chord_spread_ms;
+      art.rubato_pstdev_ms = pyRound(
+        base * (1.0 + (directive.direction || 1.0) * degreeOr(directive, 0.1)), 2);
+    } else if (directive.verb === 'hold') {
+      const tempo = cand.params.tempo || {};
+      const def = tempo.default_bpm === undefined ? 96 : tempo.default_bpm;
+      cand.assertions.tempo_bounds = {
+        min_bpm: pyRound(def * 0.97), max_bpm: pyRound(def * 1.03),
+      };
+    }
+    return cand;
+  }
+
+  // --- the conductor's sentence ---
+
+  function where(directive, work) {
+    if (directive.regionLabel) return `at ${directive.regionLabel}`;
+    if (!directive.region) return 'whole work';
+    const [start, end] = directive.region;
+    if (!work) return `ticks ${start}–${end}`;
+    const onsets = barOnsets(work);
+    const bisectRight = (arr, x) => {
+      let lo = 0, hi = arr.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (x < arr[mid]) hi = mid; else lo = mid + 1; }
+      return lo;
+    };
+    let firstBar = Math.max(1, bisectRight(onsets, start));
+    let lastBar = Math.max(firstBar, bisectRight(onsets, Math.max(start, end - 1)));
+    return firstBar === lastBar ? `bar ${firstBar}` : `bars ${firstBar}–${lastBar}`;
+  }
+
+  function describeDirective(directive, work) {
+    const at = where(directive, work);
+    const degree = directive.degree === null || directive.degree === undefined ? 0.1 : directive.degree;
+    const pct = `${pyRound(degree * 100)}%`;
+    if (directive.verb === 'rebalance') {
+      const parts = directive.parts.length ? directive.parts.join(', ') : 'all parts';
+      let what;
+      if (directive.direction > 0) what = `${parts} louder (${pct} gain shift)`;
+      else if (directive.direction < 0) what = `${parts} quieter (${pct} gain shift)`;
+      else what = `${parts} rebalanced (${pct} gain shift)`;
+      return [`${at}: ${what}`];
+    }
+    if (directive.verb === 'phrase') {
+      return [`${at}: the tempo eases and returns — a phrase-shaped breath`];
+    }
+    if (directive.verb === 'tempo_arch') {
+      return [{
+        wider: 'the tempo arch widens — slower troughs, faster peaks',
+        narrower: 'the tempo arch narrows — the tempo swings less',
+        settle: 'the tempo settles — the arch flattens toward the pulse',
+      }[directive.shape || 'wider']];
+    }
+    if (directive.verb === 'rubato') {
+      if (directive.direction < 0) return ['less rubato — tighter, more even note onsets'];
+      return ['more rubato — looser, more flexible note onsets'];
+    }
+    if (directive.verb === 'hold') return ['tempo held inside a narrow band'];
+    return [`${directive.verb}: directive compiled`];
+  }
+
+  // --- probes (score/gate) ---
+
+  function noteNameToPitch(name) {
+    const table = { C: 0, 'C#': 1, D: 2, 'D#': 3, E: 4, F: 5, 'F#': 6, G: 7, 'G#': 8, A: 9, 'A#': 10, B: 11 };
+    const i = name.length === 2 ? 1 : 2;
+    const base = table[name.slice(0, i)];
+    const octave = parseInt(name.slice(i), 10);
+    return (octave + 1) * 12 + base;
+  }
+
+  function allPitches(work) {
+    const out = [];
+    for (const p of work.parts) for (const n of p.notes) out.push(n.pitch);
+    return out;
+  }
+
+  function checkAssertion(work, kind, rule) {
+    if (kind === 'register') {
+      const part = rule.part;
+      const lo = noteNameToPitch(rule.min);
+      const hi = noteNameToPitch(rule.max);
+      for (const p of work.parts) {
+        if (part && p.id !== part && p.name !== part) continue;
+        for (const n of p.notes) {
+          if (!(lo <= n.pitch && n.pitch <= hi)) {
+            return { status: 'fail', detail: `${p.id} note ${n.pitch} outside [${rule.min}, ${rule.max}]` };
+          }
+        }
+      }
+      return { status: 'pass' };
+    }
+    if (kind === 'tempo_bounds') {
+      const lo = rule.min_bpm;
+      const hi = rule.max_bpm;
+      for (const [, milli] of work.tempo || []) {
+        const bpm = milli / 1000;
+        if (lo && bpm < lo) return { status: 'fail', detail: `tempo ${bpm} < ${lo}` };
+        if (hi && bpm > hi) return { status: 'fail', detail: `tempo ${bpm} > ${hi}` };
+      }
+      return { status: 'pass' };
+    }
+    if (kind === 'must_contain') {
+      const pitches = allPitches(work);
+      for (const theme of rule || []) {
+        const seq = Array.isArray(theme) ? theme : (theme.pitches || []);
+        let ok = false;
+        for (let i = 0; i + seq.length <= pitches.length; i++) {
+          if (seq.every((v, j) => pitches[i + j] === v)) { ok = true; break; }
+        }
+        if (!ok) return { status: 'fail', detail: `theme ${JSON.stringify(seq)} not found` };
+      }
+      return { status: 'pass' };
+    }
+    // form / form_curve_correlation need the IR notations and form curve,
+    // which the offline score pack does not carry: say so, do not pass it.
+    return { status: 'error', detail: `${kind} needs the full score; this page carries the notes but not the notations` };
+  }
+
+  function mockupFromWork(work) {
+    const notes = [];
+    for (const p of work.parts) {
+      for (const n of p.notes) {
+        if (n.pitch === null || n.pitch === undefined) continue;
+        if (Array.isArray(n.notations) && n.notations.includes('unpitched')) continue;
+        notes.push({ part: p.id, pitch: n.pitch, onset: n.onset, duration: n.duration });
+      }
+    }
+    return notes;
+  }
+
+  function scoreSeed(seed, work, era, eras, mockupFn) {
+    const makeMockup = mockupFn || mockupFromWork;
+    const budget = ((eras && eras.probes) || {})[era] || null;
+    const tempo = (seed.params && seed.params.tempo) || {};
+    const checks = [];
+    if (budget && tempo.min_bpm !== undefined && tempo.max_bpm !== undefined) {
+      const lo = tempo.min_bpm, hi = tempo.max_bpm;
+      const allowed = budget.tempo_bpm_max - budget.tempo_bpm_min;
+      const span = hi - lo;
+      let position = 'center';
+      if (tempo.default_bpm !== undefined && allowed) {
+        const center = (budget.tempo_bpm_min + budget.tempo_bpm_max) / 2;
+        const edge = allowed * 0.2;
+        if (Math.abs(tempo.default_bpm - center) > allowed / 2 - edge) position = 'edge';
+      }
+      checks.push({
+        param: 'tempo',
+        range: [lo, hi],
+        budget: [budget.tempo_bpm_min, budget.tempo_bpm_max],
+        inside: budget.tempo_bpm_min <= lo && hi <= budget.tempo_bpm_max,
+        span_fraction: allowed ? pyRound(span / allowed, 3) : null,
+        default_position: position,
+      });
+    }
+    const budgetFit = {
+      era,
+      provisional: budget ? !!budget.provisional : true,
+      checks,
+    };
+
+    const results = [];
+    for (const [kind, rule] of Object.entries(seed.assertions || {})) {
+      const r = checkAssertion(work, kind, rule);
+      results.push(r.status === 'pass' ? { kind, status: 'pass' }
+        : { kind, status: r.status, detail: r.detail });
+    }
+    const assertions = {
+      assertions: results,
+      passed: results.filter((r) => r.status === 'pass').length,
+      failed: results.filter((r) => r.status === 'fail').length,
+    };
+
+    const mockup = makeMockup(work);
+    const mockNotes = mockup.map((n) => ({ part: n.part, onset: n.onset }));
+    const vps = seed.variation_points || [];
+    let exercised = 0;
+    const unused = [];
+    for (const vp of vps) {
+      const [start, end] = vp.region || [0, 0];
+      const hits = mockNotes.filter((n) => start <= n.onset && n.onset < end);
+      if (hits.length) exercised += 1; else unused.push(vp.kind || '?');
+    }
+    const coverage = {
+      variation_points: vps.length,
+      exercised,
+      unused,
+      coverage: vps.length ? pyRound(exercised / vps.length, 3) : null,
+    };
+
+    const source = {};
+    const srcSet = new Set();
+    for (const p of work.parts) {
+      const pitched = p.notes.filter((n) => n.pitch !== null && n.pitch !== undefined
+        && !(Array.isArray(n.notations) && n.notations.includes('unpitched')));
+      source[p.id] = pitched.map((n) => n.onset).sort((a, b) => a - b);
+      for (const n of pitched) srcSet.add(`${p.id}\u0000${n.pitch}\u0000${n.onset}`);
+    }
+    const mock = {};
+    for (const n of mockup) (mock[n.part] = mock[n.part] || []).push(n.onset);
+    const mockSet = new Set();
+    for (const n of mockup) mockSet.add(`${n.part}\u0000${n.pitch}\u0000${n.onset}`);
+    const parts = {};
+    for (const part of Object.keys(source)) {
+      const a = source[part];
+      const b = (mock[part] || []).slice().sort((x, y) => x - y);
+      const ioi = (seq) => seq.slice(1).map((v, i) => v - seq[i]);
+      const ai = ioi(a), bi = ioi(b);
+      if (ai.length && bi.length) {
+        const meanA = ai.reduce((s, v) => s + v, 0) / ai.length;
+        const meanB = bi.reduce((s, v) => s + v, 0) / bi.length;
+        parts[part] = {
+          source_ioi_mean: pyRound(meanA, 3),
+          mockup_ioi_mean: pyRound(meanB, 3),
+          drift_ratio: meanA ? pyRound(meanB / meanA, 4) : null,
+        };
+      }
+    }
+    let missing = 0;
+    let extra = 0;
+    for (const k of srcSet) if (!mockSet.has(k)) missing += 1;
+    for (const k of mockSet) if (!srcSet.has(k)) extra += 1;
+    const fidelity = {
+      score_notes: srcSet.size,
+      missing,
+      extra,
+      fidelity: missing === 0 && extra === 0,
+    };
+    const runA = makeMockup(work);
+    const runB = makeMockup(work);
+    const sig = (arr) => arr.map((n) => `${n.part}\u0000${n.pitch}\u0000${n.onset}\u0000${n.duration}`).join('\u0001');
+    const stable = runA.length === runB.length && sig(runA) === sig(runB);
+    const determinism = { stable, notes: runA.length };
+    return {
+      ok: fidelity.fidelity && determinism.stable && assertions.failed === 0,
+      budget_fit: budgetFit,
+      assertions,
+      coverage,
+      fidelity_guard: fidelity,
+      determinism,
+      delta_curves: { parts, note: 'mockup is the deterministic stand-in; LLM-shaped curves arrive with the real L1' },
+    };
+  }
+
+  // --- MT19937 + Python's gauss, so rubato offsets match the CLI ---------
+
+  function MT19937(seedInt) {
+    const N = 624, M = 397, MATRIX_A = 0x9908b0df, UPPER = 0x80000000, LOWER = 0x7fffffff;
+    const mt = new Uint32Array(N);
+    let index = N;
+    const mul = (a, b) => Math.imul(a, b) >>> 0;
+
+    function initGenrand(s) {
+      mt[0] = s >>> 0;
+      for (let i = 1; i < N; i++) {
+        mt[i] = (mul(1812433253, mt[i - 1] ^ (mt[i - 1] >>> 30)) + i) >>> 0;
+      }
+      index = N;
+    }
+
+    // CPython seeds from an int via init_by_array over 32-bit little-endian words.
+    function initByArray(key) {
+      initGenrand(19650218);
+      let i = 1, j = 0;
+      let k = Math.max(N, key.length);
+      for (; k; k--) {
+        mt[i] = ((mt[i] ^ mul(mt[i - 1] ^ (mt[i - 1] >>> 30), 1664525)) + key[j] + j) >>> 0;
+        i++; j++;
+        if (i >= N) { mt[0] = mt[N - 1]; i = 1; }
+        if (j >= key.length) j = 0;
+      }
+      for (k = N - 1; k; k--) {
+        mt[i] = ((mt[i] ^ mul(mt[i - 1] ^ (mt[i - 1] >>> 30), 1566083941)) - i) >>> 0;
+        i++;
+        if (i >= N) { mt[0] = mt[N - 1]; i = 1; }
+      }
+      mt[0] = 0x80000000;
+    }
+
+    function twist() {
+      let kk = 0;
+      for (; kk < N - M; kk++) {
+        const y = ((mt[kk] & UPPER) | (mt[kk + 1] & LOWER)) >>> 0;
+        mt[kk] = (mt[kk + M] ^ (y >>> 1) ^ ((y & 1) ? MATRIX_A : 0)) >>> 0;
+      }
+      for (; kk < N - 1; kk++) {
+        const y = ((mt[kk] & UPPER) | (mt[kk + 1] & LOWER)) >>> 0;
+        mt[kk] = (mt[kk + (M - N)] ^ (y >>> 1) ^ ((y & 1) ? MATRIX_A : 0)) >>> 0;
+      }
+      const y = ((mt[N - 1] & UPPER) | (mt[0] & LOWER)) >>> 0;
+      mt[N - 1] = (mt[M - 1] ^ (y >>> 1) ^ ((y & 1) ? MATRIX_A : 0)) >>> 0;
+      index = 0;
+    }
+
+    function genrand() {
+      if (index >= N) twist();
+      let y = mt[index++];
+      y ^= y >>> 11;
+      y ^= (y << 7) & 0x9d2c5680;
+      y ^= (y << 15) & 0xefc60000;
+      y ^= y >>> 18;
+      return y >>> 0;
+    }
+
+    function random() {
+      const a = genrand() >>> 5;
+      const b = genrand() >>> 6;
+      return (a * 67108864.0 + b) / 9007199254740992.0;
+    }
+
+    let gaussNext = null;
+    function gauss(mu, sigma) {
+      let z = gaussNext;
+      gaussNext = null;
+      if (z === null) {
+        const x2pi = random() * 2 * Math.PI;
+        const g2rad = Math.sqrt(-2.0 * Math.log(1.0 - random()));
+        z = Math.cos(x2pi) * g2rad;
+        gaussNext = Math.sin(x2pi) * g2rad;
+      }
+      return mu + z * sigma;
+    }
+
+    const words = [];
+    let n = Math.abs(seedInt);
+    while (n > 0) { words.push(n % 4294967296); n = Math.floor(n / 4294967296); }
+    if (!words.length) words.push(0);
+    initByArray(words);
+    return { random, gauss };
+  }
+
+  // --- sine render (muse_render's envelope at pitch) ---
+
+  function flexMultiplier(vps, tick) {
+    let mult = 1.0;
+    for (const vp of vps || []) {
+      if (!vp || vp.kind !== 'tempo_flex') continue;
+      const region = vp.region || [0, 0];
+      const start = region[0], end = region[1];
+      if (end <= start || tick < start || tick >= end) continue;
+      const budget = vp.budget || 0.0;
+      const x = (tick - start) / (end - start);
+      mult *= 1.0 - budget * Math.pow(Math.sin(Math.PI * x), 2);
+    }
+    return mult;
+  }
+
+  function tempoMapFor(seed, work, notes) {
+    const params = seed.params || {};
+    const tempo = params.tempo || {};
+    const lo = Number(tempo.min_bpm === undefined ? 60 : tempo.min_bpm);
+    const hi = Number(tempo.max_bpm === undefined ? 120 : tempo.max_bpm);
+    const vps = seed.variation_points || [];
+    let lastTick = 0;
+    for (const n of notes) lastTick = Math.max(lastTick, n.onset + n.duration);
+    const ticks = new Set();
+    for (let k = 0; k <= ARCH_POINTS; k++) ticks.add(pyRound(lastTick * k / ARCH_POINTS));
+    for (const vp of vps) {
+      if (!vp || vp.kind !== 'tempo_flex') continue;
+      const [start, end] = vp.region || [0, 0];
+      if (end > start) {
+        for (let i = 0; i <= FLEX_SAMPLES; i++) {
+          ticks.add(Math.trunc(start + (end - start) * i / FLEX_SAMPLES));
+        }
+      }
+    }
+    const map = [];
+    for (const tick of [...ticks].sort((a, b) => a - b)) {
+      const x = lastTick ? tick / lastTick : 0;
+      let bpm = lo + (hi - lo) * 4 * x * (1 - x);
+      bpm *= flexMultiplier(vps, tick);
+      map.push([tick, pyRound(Math.max(1.0, bpm) * 1000)]);
+    }
+    return map;
+  }
+
+  function ticksToSec(tick, tempoMap, ppq) {
+    let sec = 0, lastTick = 0, lastBpm = 120;
+    const sorted = (tempoMap && tempoMap.length ? tempoMap : [[0, 120000]])
+      .slice().sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
+    for (const [mtick, mbpm] of sorted) {
+      const bpm = mbpm / 1000.0;
+      if (tick <= mtick) break;
+      sec += (mtick - lastTick) * 60.0 / (lastBpm * ppq);
+      lastTick = mtick; lastBpm = bpm;
+    }
+    sec += (tick - lastTick) * 60.0 / (lastBpm * ppq);
+    return sec;
+  }
+
+  function midiToFreq(pitch) { return 440.0 * Math.pow(2, (pitch - 69) / 12.0); }
+
+  function renderSeed(seed, work) {
+    const params = (seed && seed.params) || {};
+    const gains = params.part_gains || {};
+    const articulation = params.articulation || {};
+    const rubatoMs = articulation.rubato_pstdev_ms || 0.0;
+    const rng = MT19937(RUBATO_SEED);
+
+    const notes = [];
+    for (const part of work.parts) {
+      for (const n of part.notes) {
+        const offset = rubatoMs ? rng.gauss(0.0, rubatoMs) : 0.0;
+        notes.push({ pitch: n.pitch, onset: n.onset, duration: n.duration,
+                     velocity: 64, offset, part: part.id });
+      }
+    }
+    const tempoMap = tempoMapFor(seed, work, notes);
+    const ppq = work.ppq || 480;
+
+    let maxEnd = 0;
+    for (const n of notes) {
+      maxEnd = Math.max(maxEnd, ticksToSec(n.onset + n.duration, tempoMap, ppq));
+    }
+    maxEnd += 0.5;
+    const buf = new Float64Array(Math.trunc(maxEnd * SR));
+
+    for (const n of notes) {
+      const gain = gains[n.part] === undefined ? 1.0 : gains[n.part];
+      const onsetSec0 = ticksToSec(n.onset, tempoMap, ppq);
+      const durSec = ticksToSec(n.onset + n.duration, tempoMap, ppq) - onsetSec0;
+      const onsetSec = onsetSec0 + n.offset / 1000.0;
+      let len = Math.max(1, Math.trunc(durSec * SR));
+      const a = Math.min(0.01, len * 0.2 / SR);
+      const d = Math.min(0.05, len * 0.2 / SR);
+      const env = new Float64Array(len).fill(1.0);
+      if (a > 0) {
+        const k = Math.trunc(a * SR);
+        for (let i = 0; i < k; i++) env[i] = k > 1 ? i / (k - 1) : 0;
+      }
+      if (d > 0 && Math.trunc(d * SR) < len) {
+        const k = Math.trunc(d * SR);
+        const start = len - k;
+        for (let j = 0; j < k; j++) env[start + j] *= k > 1 ? 1 - j / (k - 1) : 1;
+      }
+      const amp = (n.velocity / 127.0) * 0.25 * gain;
+      const freq = midiToFreq(n.pitch);
+      const note = new Float64Array(len);
+      for (let i = 0; i < len; i++) {
+        const t = i / SR;
+        note[i] = Math.sin(2 * Math.PI * freq * t) * env[i] * amp;
+      }
+      let i0 = Math.trunc(onsetSec * SR);
+      let nb = note;
+      let i1 = Math.min(buf.length, i0 + nb.length);
+      if (i0 < 0) { nb = nb.slice(-i0); i0 = 0; }
+      if (i1 <= i0) continue;
+      for (let i = i0; i < i1; i++) buf[i] += nb[i - i0];
+    }
+
+    let peak = 0;
+    for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i]));
+    if (peak > 1.0) for (let i = 0; i < buf.length; i++) buf[i] /= peak;
+
+    const samples = new Int16Array(buf.length);
+    for (let i = 0; i < buf.length; i++) {
+      const v = Math.trunc(buf[i] * 32767.0);
+      samples[i] = v > 32767 ? 32767 : (v < -32768 ? -32768 : v);
+    }
+    return {
+      samples,
+      duration_sec: pyRound(maxEnd, 3),
+      notes: notes.length,
+      sample_rate: SR,
+    };
+  }
+
+  function wavBytes(samples, sampleRate) {
+    const rate = sampleRate || SR;
+    const dataBytes = samples.length * 2;
+    const out = new Uint8Array(44 + dataBytes);
+    const view = new DataView(out.buffer);
+    const ascii = (off, s) => { for (let i = 0; i < s.length; i++) out[off + i] = s.charCodeAt(i); };
+    ascii(0, 'RIFF');
+    view.setUint32(4, 36 + dataBytes, true);
+    ascii(8, 'WAVE');
+    ascii(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    ascii(36, 'data');
+    view.setUint32(40, dataBytes, true);
+    for (let i = 0; i < samples.length; i++) view.setInt16(44 + i * 2, samples[i], true);
+    return out;
+  }
+
+  async function sha256Hex(bytes) {
+    if (globalThis.crypto && globalThis.crypto.subtle) {
+      const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+      return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    }
+    // No SubtleCrypto (an insecure origin): a plain 64-bit FNV tag, clearly
+    // not a sha256 — the UI labels it. Only used to spot base == candidate.
+    let h1 = 0x811c9dc5, h2 = 0x01000193;
+    for (let i = 0; i < bytes.length; i++) {
+      h1 = Math.imul(h1 ^ bytes[i], 0x01000193) >>> 0;
+      h2 = Math.imul(h2 + bytes[i], 0x85ebca6b) >>> 0;
+    }
+    return 'fnv-' + h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+  }
+
+  return {
+    VERBS, DirectiveError, parseDirective, compileDirective, describeDirective,
+    scoreSeed, mockupFromWork, renderSeed, wavBytes, sha256Hex, barOnsets, MT19937,
+  };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = CoachEngine;
+</script>
 <script>
 // Runner URL, resolved the same way as the workbench pages: ?runner=… query,
 // then window.MUSE_RUNNER_URL, then a <meta name="muse-runner-url">. ''
@@ -135,40 +1083,468 @@ function resolveRunnerUrl() {
   return fromQuery || window.MUSE_RUNNER_URL || fromMeta || '';
 }
 const RUNNER_URL = resolveRunnerUrl();
-const RUNNER_HINT = 'runner unreachable — start it with python3 tools/muse_workbench_runner/server.py --docs';
+const RUNNER_HINT = 'The coaching runner is not reachable. Start it with: '
+  + 'python3 tools/muse_workbench_runner/server.py --docs';
 
-async function loadJSON(p) { const r = await fetch(p); return r.ok ? r.json() : null; }
+const $ = (id) => document.getElementById(id);
 
-const session = [];   // attempts this session, in order
-let seedIndex = { seeds: [] };
-let currentSeed = null; // {work_id, file, seedPath}
+const state = {
+  works: [],
+  seeds: [],
+  seedByWork: new Map(),
+  work: null,
+  seed: null,
+  rounds: [],           // the session log, in order
+  lastRound: null,      // the round Approve/Continue act on
+  baseCache: new Map(), // `${seedPath}|${tier}` -> render payload
+  busy: false,
+  listening: false,
+  recognition: null,
+  mode: 'hosted',       // runner (repo writes) | hosted (browser writes)
+  workKey: '',
+  score: null,          // offline score pack for the selected work
+  scoreIndex: [],       // work ids that have a score pack (no 404 probes)
+  revisions: [],        // committed seed revisions for that work
+  seedObj: null,        // the seed object the compiler works on
+  eras: null,           // era budget tables (compile + probes)
+  hosted: { revisions: [], rounds: [] },  // this browser's approvals
+  blobs: [],            // every object URL made here; unused ones are revoked, cached/base ones stay alive
+};
 
-function esc(s) { return String(s).replace(/[<>&]/g, ''); }
-
-function rehearseSlug(text) {
-  return String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+async function loadJSON(path) {
+  try {
+    const r = await fetch(path);
+    return r.ok ? await r.json() : null;
+  } catch (e) {
+    return null;
+  }
 }
 
-async function post(name, args) {
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function escAttr(s) {
+  return esc(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function setStatus(msg, kind) {
+  const el = $('coach-status');
+  el.textContent = msg;
+  el.classList.toggle('warn', kind === 'warn');
+}
+function setPreview(html) { $('coach-preview').innerHTML = html; }
+
+// --- the flow: which step the conductor is on, and what is saved ---
+
+const FLOW_STEPS = ['seed', 'base', 'write', 'render', 'listen', 'approve', 'export'];
+
+function setFlow(step) {
+  const at = step === 'done' ? FLOW_STEPS.length : FLOW_STEPS.indexOf(step);
+  if (at < 0) return;
+  for (const li of document.querySelectorAll('#flow-steps li')) {
+    const i = FLOW_STEPS.indexOf(li.getAttribute('data-step'));
+    const state = i < at ? 'done' : (i === at ? 'current' : 'todo');
+    li.setAttribute('data-state', state);
+    if (state === 'current') li.setAttribute('aria-current', 'step');
+    else li.removeAttribute('aria-current');
+  }
+}
+
+function hostedRevision(file) {
+  return (state.hosted.revisions || []).find(r => r.file === file) || null;
+}
+
+// The badge next to the seed picker: where this revision came from, and
+// whether it is saved in this browser.
+function updateSeedBadge() {
+  const badge = $('seed-badge');
+  if (!badge) return;
+  const file = state.seed && state.seed.file;
+  if (!file) {
+    badge.textContent = 'no seed revision';
+    badge.className = 'tag';
+    badge.setAttribute('data-tip', 'No seed revision is selected, so there is nothing to coach yet.');
+    return;
+  }
+  const saved = hostedRevision(file);
+  if (saved) {
+    badge.textContent = 'saved in this browser';
+    badge.className = 'tag ok';
+    badge.setAttribute('data-tip',
+      `This revision (${file}) is one you approved on this page. It is kept in this `
+      + 'browser and comes back after a reload — it is not in git.');
+    return;
+  }
+  badge.textContent = state.mode === 'hosted' ? 'from the seed pack' : 'committed revision';
+  badge.className = 'tag';
+  badge.setAttribute('data-tip', state.mode === 'hosted'
+    ? `This revision (${file}) ships with the page as a read-only seed. Approving a comment saves a new revision in this browser.`
+    : `This revision (${file}) is committed in the repository. Approving a comment writes a new one there.`);
+}
+
+function updateSaveState() {
+  const el = $('save-state');
+  if (!el) return;
+  const approvedRounds = state.rounds.filter(r => r.approved);
+  const savedRevs = state.hosted.revisions || [];
+  if (state.mode === 'hosted') {
+    if (!approvedRounds.length && !savedRevs.length) {
+      el.textContent = 'Nothing approved yet — approvals are saved in this browser and '
+        + 'survive a reload.';
+      el.className = 'save-state';
+      return;
+    }
+    const last = savedRevs.length ? savedRevs[savedRevs.length - 1].file
+      : (approvedRounds[approvedRounds.length - 1] || {}).revisionPath;
+    el.textContent = `Approved: ${last || 'this round'} — saved in this browser, not in git. `
+      + 'Reload keeps it; Export writes a JSON copy outside the browser.';
+    el.className = 'save-state saved';
+    return;
+  }
+  if (!approvedRounds.length) {
+    el.textContent = 'Nothing approved yet — Approve writes the comment and its revision '
+      + 'to the repository.';
+    el.className = 'save-state';
+    return;
+  }
+  const last = approvedRounds[approvedRounds.length - 1];
+  el.textContent = `Approved: ${last.revisionPath || last.directive} — written to the repository.`;
+  el.className = 'save-state saved';
+}
+
+// --- tooltips: real hover + keyboard-focus tips, one fixed node ---
+
+function initTooltips() {
+  const tip = $('tooltip');
+  let pinned = null;
+  const hide = () => { pinned = null; tip.hidden = true; };
+  const show = (el) => {
+    const text = el.getAttribute('data-tip');
+    if (!text) { tip.hidden = true; return; }
+    tip.textContent = text;
+    tip.hidden = false;
+    positionTip(el, tip);
+  };
+  const target = (node) => (node && node.closest ? node.closest('[data-tip]') : null);
+  const keyboardTipActive = () => pinned && document.activeElement === pinned;
+
+  document.addEventListener('mouseover', (e) => {
+    if (keyboardTipActive()) return;
+    const el = target(e.target);
+    if (el) show(el);
+  });
+  document.addEventListener('mouseout', (e) => {
+    if (keyboardTipActive()) return;
+    const el = target(e.target);
+    if (el && !el.contains(e.relatedTarget)) tip.hidden = true;
+  });
+  document.addEventListener('focusin', (e) => {
+    const el = target(e.target);
+    pinned = el && e.target.matches(':focus-visible') ? el : null;
+    if (el) show(el); else hide();
+  });
+  document.addEventListener('focusout', hide);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); }, true);
+  window.addEventListener('scroll', () => {
+    // Keyboard focus can scroll the page after focusin; keep the focused
+    // control's tip pinned to it instead of hiding it on that scroll.
+    if (keyboardTipActive()) positionTip(pinned, tip);
+    else hide();
+  }, true);
+  window.addEventListener('resize', hide);
+}
+
+// Clamp inside the viewport: a tip that opens off-screen is not a tip.
+function positionTip(el, tip) {
+  const r = el.getBoundingClientRect();
+  const t = tip.getBoundingClientRect();
+  const m = 8;
+  let left = r.left + r.width / 2 - t.width / 2;
+  left = Math.max(m, Math.min(left, window.innerWidth - t.width - m));
+  let top = r.top - t.height - m;
+  if (top < m) top = Math.min(r.bottom + m, window.innerHeight - t.height - m);
+  tip.style.left = Math.round(left) + 'px';
+  tip.style.top = Math.round(Math.max(m, top)) + 'px';
+}
+
+// --- data: works + seed revisions ---
+
+function workKeyOf(file) {
+  return String(file || '').replace(/^.*\//, '').replace(/\.[^.]+$/, '');
+}
+function workLabel(w) { return `${workKeyOf(w.file)} — ${w.title}`; }
+function currentSeedPath() { return state.seed ? `seeds/${state.seed.file}` : null; }
+const VERBS = ['rebalance', 'phrase', 'tempo_arch', 'rubato', 'hold'];
+
+// A comment that cannot compile is rejected here, before any render request.
+// Each message names the mistake and what to type instead.
+function directiveProblem(text) {
+  if (!text) {
+    return 'enter a directive first — one verb, then what to change. '
+      + 'Example: “phrase: quieter at bar 8”.';
+  }
+  if (state.score && state.seedObj) {
+    try {
+      CoachEngine.parseDirective(text, state.seedObj, state.score);
+      return null;
+    } catch (e) {
+      return explainDirectiveError(e.message, text);
+    }
+  }
+  const first = text.split(':')[0].trim().split(/\s+/)[0].toLowerCase();
+  if (!VERBS.includes(first)) return explainUnknownVerb(first);
+  return null;
+}
+
+function explainUnknownVerb(first) {
+  return `“${first}” is not one of the five verbs. Fix: start the comment with `
+    + `${VERBS.join(', ')} — for example “rebalance: bring P4 up at bar 5” or `
+    + '“phrase: quieter at bar 8”.';
+}
+
+function explainDirectiveError(message, text) {
+  const msg = String(message || '');
+  let m = msg.match(/^unknown verb '([^']+)'/);
+  if (m) return explainUnknownVerb(m[1]);
+  m = msg.match(/^one verb per directive; found '([^']+)' and '([^']+)'/);
+  if (m) {
+    return `Two verbs in one comment: “${m[1]}” and “${m[2]}”. Fix: one verb per `
+      + 'comment — send the second one as another round.';
+  }
+  m = msg.match(/^unknown part\(s\) \[([^\]]*)\]/);
+  if (m) {
+    const parts = (state.score && state.score.parts || []).map(p => p.id);
+    const list = parts.length ? parts.join(', ') : 'the parts listed above';
+    const example = parts.length ? parts[parts.length - 1] : 'P1';
+    return `“${m[1].replace(/['\s]/g, '')}” is not a part of this work. Fix: name one `
+      + `of ${list} — for example “rebalance: bring ${example} up at bar 5”.`;
+  }
+  m = msg.match(/^bar (\d+) out of range; the work has (\d+) bars/);
+  if (m) {
+    return `Bar ${m[1]} is past the end of this work. Fix: use a bar from 1 to ${m[2]} — `
+      + `this work has ${m[2]} bars.`;
+  }
+  return `This comment cannot compile: ${msg}. Fix: one verb, then an optional part, `
+    + 'direction and bar — for example “phrase: quieter at bar 8”.';
+}
+
+function showDirectiveError(message) {
+  const box = $('directive-error');
+  box.textContent = message;
+  box.hidden = false;
+  const input = $('directive-input');
+  input.setAttribute('aria-invalid', 'true');
+  setStatus(message, 'warn');
+  setFlow('write');
+}
+
+function clearDirectiveError() {
+  const box = $('directive-error');
+  if (box) { box.hidden = true; box.textContent = ''; }
+  $('directive-input').setAttribute('aria-invalid', 'false');
+}
+function currentEra() { return $('era-select').value; }
+function currentTier() { return $('listen-tier').value; }
+
+function fillWorkPicker() {
+  const sel = $('work-select');
+  const seen = new Set();
+  const seeded = [], unseeded = [];
+  for (const w of state.works) {
+    const key = workKeyOf(w.file);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    (state.seedByWork.has(key) ? seeded : unseeded).push(w);
+  }
+  const opt = (w) => `<option value="${escAttr(w.file)}">${esc(workLabel(w))}</option>`;
+  sel.innerHTML =
+    (seeded.length ? `<optgroup label="seeded — ready to coach">${seeded.map(opt).join('')}</optgroup>` : '') +
+    (unseeded.length ? `<optgroup label="score only — no seed revisions yet">${unseeded.map(opt).join('')}</optgroup>` : '');
+  state.work = seeded[0] || unseeded[0] || null;
+  if (state.work) sel.value = state.work.file;
+}
+
+function fillSeedPicker() {
+  const sel = $('seed-select');
+  const committed = state.revisions.map(r => ({ file: r.file, label: r.file }));
+  const saved = (state.hosted.revisions || []).map(r => ({
+    file: r.file, label: `${r.file} — ${r.label} (saved in this browser)`,
+  }));
+  const revs = committed.concat(saved);
+  if (!revs.length) {
+    sel.innerHTML = '<option value="">no seed revisions</option>';
+    state.seed = null;
+    state.seedObj = null;
+    updateCoachingAvailability();
+    updateSeedBadge();
+    return;
+  }
+  sel.innerHTML = revs.map(e => `<option value="${escAttr(e.file)}">${esc(e.label)}</option>`).join('');
+  const wanted = state.hosted.last_approved;
+  const pick = (wanted && revs.some(r => r.file === wanted)) ? wanted : revs[0].file;
+  sel.value = pick;
+  state.seed = { work_id: state.workKey, file: pick };
+  state.seedObj = seedObjectFor(pick);
+  updateCoachingAvailability();
+  updateSeedBadge();
+  setFlow('base');
+}
+
+function updateCoachingAvailability() {
+  // The runner takes a seed path; only the in-browser engine needs the parsed
+  // seed object, so a just-committed revision (not yet in the pack) stays usable.
+  const usable = state.mode === 'hosted' ? !!(state.seed && state.seedObj) : !!state.seed;
+  const offline = state.mode === 'hosted' && !state.score;
+  for (const id of ['render-btn', 'dry-run-btn', 'score-btn', 'listen-btn', 'commit-btn']) {
+    const el = $(id);
+    if (el) el.disabled = !usable || offline || state.busy;
+  }
+  const basePlay = $('base-play-btn');
+  if (basePlay) basePlay.disabled = !usable || offline || state.busy;
+  $('base-note').textContent = state.seed
+    ? `coaching ${state.seed.file}`
+    : (state.work ? 'no seed revisions for this work yet' : '');
+  if (!state.seed && state.work) {
+    setStatus(`No seed revisions for ${workKeyOf(state.work.file)} yet — pick a seeded work to coach. The score above is still readable.`);
+  } else if (offline && state.seed) {
+    setStatus(state.mode === 'hosted'
+      ? `This page has no score data for ${state.workKey}, so it cannot compile or render it here — pick a seeded work to coach.`
+      : `No score pack for ${state.workKey} on this page; the runner can still compile it. Pick a seeded work to render here.`, 'warn');
+  }
+}
+
+async function loadWorkData() {
+  state.workKey = state.work ? workKeyOf(state.work.file) : '';
+  state.score = null;
+  state.revisions = [];
+  state.baseCache.clear();
+  state.hosted = state.workKey ? hostedDoc(state.workKey) : { revisions: [], rounds: [] };
+  if (!state.workKey) return;
+  if (state.scoreIndex.includes(state.workKey)) {
+    const [scoreDoc, seedsDoc] = await Promise.all([
+      loadJSON(`data/scores/${state.workKey}.score.json`),
+      loadJSON(`data/seeds/${state.workKey}.seeds.json`),
+    ]);
+    state.score = scoreDoc && Array.isArray(scoreDoc.parts) ? scoreDoc : null;
+    if (seedsDoc && Array.isArray(seedsDoc.revisions)) state.revisions = seedsDoc.revisions;
+  }
+  if (!state.revisions.length) {
+    state.revisions = (state.seedByWork.get(state.workKey) || []).map(e => ({ file: e.file }));
+  }
+  if (state.mode === 'hosted') state.rounds = (state.hosted.rounds || []).slice();
+}
+
+function updateScorePanel() {
+  const w = state.work;
+  const img = $('score-image');
+  const fallback = $('score-fallback');
+  const caption = $('score-caption');
+  const meta = $('score-meta');
+  if (!w) {
+    img.hidden = true;
+    img.removeAttribute('src');
+    img.alt = '';
+    fallback.hidden = false;
+    fallback.textContent = 'No work selected — pick a work to see its score.';
+    caption.textContent = 'no score';
+    meta.textContent = '';
+    return;
+  }
+  const key = workKeyOf(w.file);
+  const parts = Array.isArray(w.part_names) ? w.part_names : [];
+  const seedBit = state.seed ? ` · seed ${state.seed.file}` : ' · no seed revision';
+  caption.textContent = `${w.title} · ${key} · ${w.parts} parts · ${w.notes} notes${seedBit}`;
+  meta.textContent = parts.length
+    ? `parts: ${parts.join(', ')} — the fixed score; coaching changes the reading, not the notes.`
+    : 'the fixed score; coaching changes the reading, not the notes.';
+  if (w.piano_roll) {
+    img.alt = `Piano roll of ${w.title} (${key}): ${w.parts} parts, ${w.notes} notes`;
+    fallback.hidden = true;
+    img.hidden = false;
+    img.src = `/explorer/${w.piano_roll}`;
+  } else {
+    img.hidden = true;
+    img.removeAttribute('src');
+    img.alt = '';
+    fallback.hidden = false;
+    fallback.textContent = `No piano-roll image is available for ${key}. The work has ${w.parts} parts and ${w.notes} notes.`;
+  }
+}
+
+// --- runner calls ---
+
+async function run(name, args) {
   try {
     const r = await fetch(RUNNER_URL + '/api/run', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, args }),
     });
-    return await r.json();
+    const j = await r.json().catch(() => null);
+    if (!j) return { ok: false, error: `the runner answered ${r.status} with something that is not a result` };
+    return j;
   } catch (e) {
     return { ok: false, error: RUNNER_HINT };
   }
 }
 
-function setStatus(msg) { document.getElementById('coach-status').textContent = msg; }
-function setPreview(html) { document.getElementById('coach-preview').innerHTML = html; }
+function failureText(j) {
+  return ((j && (j.stderr || j.error)) || '').trim();
+}
 
-// --- dry run: the param diff, same row format as the workbench probe panel ---
+function renderFailure(j, tier) {
+  const raw = failureText(j);
+  if (tier === 'samples' && /sample root|RUBATO_SAMPLE_ROOT/i.test(raw)) {
+    setStatus('The samples tier needs the sampled instrument library, which is not set up on this runner (RUBATO_SAMPLE_ROOT is not set). Switch the render tier to sine (fast) — it needs no extra setup.', 'warn');
+    return;
+  }
+  setStatus(`The render failed: ${raw || 'the runner returned no explanation'}. Nothing was written.`, 'warn');
+}
+
+async function runJSON(name, args, tier) {
+  const j = await run(name, args);
+  if (!j.ok) {
+    if (tier) renderFailure(j, tier);
+    else setStatus(`The runner failed: ${failureText(j) || 'no explanation'}. Nothing was written.`, 'warn');
+    return null;
+  }
+  try {
+    return JSON.parse(j.stdout);
+  } catch (e) {
+    setStatus('The runner returned output the page could not read. Nothing was written.', 'warn');
+    return null;
+  }
+}
+
+async function ensureBase(tier) {
+  const key = `${currentSeedPath()}|${tier}`;
+  if (state.baseCache.has(key)) return state.baseCache.get(key);
+  const base = await runJSON('muse_rehearse.render-base', [currentSeedPath(), '--tier', tier], tier);
+  if (!base || !base.wav) {
+    if (base) setStatus('The runner returned no base audio. Nothing was written.', 'warn');
+    return null;
+  }
+  state.baseCache.set(key, base);
+  return base;
+}
+
+function loadAudio(id, wav) {
+  const el = $(id);
+  if (!el || !wav) return;
+  el.src = wav;
+  el.hidden = false;
+  // load() forces the fetch even when autoplay policy blocks play().
+  try { el.load(); } catch (e) {}
+  el.play().catch(() => {});
+}
+
+// --- tables (kept from the probe panels: the detail, under the sentence) ---
+
 function diffTable(diff) {
   const changes = diff && diff.changes ? diff.changes : {};
   const keys = Object.keys(changes);
-  if (!keys.length) return '<p class="note">no param changes — the directive is a no-op.</p>';
+  if (!keys.length) return '<p class="note">no param changes — the comment is a no-op.</p>';
   const rows = keys.map(k => {
     const c = changes[k] || {};
     return `<tr><td>${esc(k)}</td><td>${esc(JSON.stringify(c.from))}</td><td>${esc(JSON.stringify(c.to))}</td></tr>`;
@@ -176,7 +1552,6 @@ function diffTable(diff) {
   return `<table><tr><th>param</th><th>from</th><th>to</th></tr>${rows}</table>`;
 }
 
-// --- score: candidate vs base across the seed-sensitive probes ---
 function budgetRows(base, cand) {
   const byParam = {};
   for (const c of (base.budget_fit.checks || [])) byParam[c.param] = { base: c };
@@ -226,180 +1601,832 @@ function scoreTable(s) {
   <table><tr><th>part</th><th>source IOI</th><th>mockup IOI</th><th>drift</th></tr>${parts}</table>`;
 }
 
-function logAttempt(directive, kind, summary) {
-  session.push({ directive, kind, summary, at: new Date().toISOString(), committed: false });
+// --- the round: summary, players, decision ---
+
+function differenceLine(base, cand) {
+  if (!base || !cand) return '';
+  if (base.sha256 === cand.sha256) {
+    return 'The coached render is <strong>identical</strong> to the base — this comment changed nothing audible.';
+  }
+  const bits = [
+    `audio sha256 ${esc(base.sha256.slice(0, 8))} → ${esc(cand.sha256.slice(0, 8))}`,
+  ];
+  const d = (cand.duration_sec || 0) - (base.duration_sec || 0);
+  if (Math.abs(d) >= 0.005) {
+    bits.push(`${d > 0 ? 'longer' : 'shorter'} by ${Math.abs(d).toFixed(2)} s`);
+  }
+  if (base.notes !== cand.notes) bits.push(`${base.notes} → ${cand.notes} notes`);
+  return `The coached render is <strong>different</strong> from the base (${bits.join(', ')}).`;
+}
+
+function summaryHtml(score, base, cand, text) {
+  const lines = (score.summary || []).map(s => `<li>${esc(s)}</li>`).join('');
+  const changed = score.changed || [];
+  return `
+    <p class="summary-head">What changed — “${esc(text)}”</p>
+    <ul class="summary-list">${lines || '<li>no audible change</li>'}</ul>
+    <p class="note">compiled params: ${changed.length ? changed.map(esc).join(', ') : 'none (no-op)'} ·
+    ${differenceLine(base, cand)}</p>`;
+}
+
+function decisionNoteText() {
+  return state.mode === 'hosted'
+    ? 'Two ways on. Approve saves this comment and its revision in this browser — it becomes '
+      + 'the seed for the next round and survives a reload; nothing goes to git. Continue '
+      + 'coaching keeps this round as not approved, clears the box and leaves the base seed '
+      + 'alone, so the next comment is a fresh alternative.'
+    : 'Two ways on. Approve saves this comment and its revision to the repository. Continue '
+      + 'coaching keeps this round as not approved, clears the box and leaves the base seed '
+      + 'alone, so the next comment is a fresh alternative.';
+}
+
+function resetDecision() {
+  $('decision').hidden = false;
+  $('decision-actions').hidden = false;
+  $('decision-note').textContent = decisionNoteText();
+}
+
+function showApprovedDecision(where) {
+  $('decision').hidden = false;
+  $('decision-actions').hidden = true;
+  $('decision-note').textContent = `Approved — ${where}. This round is in the session log; `
+    + 'Export keeps a copy outside this page.';
+}
+
+function setBusy(busy) {
+  state.busy = busy;
+  updateCoachingAvailability();
+  for (const id of ['compare-btn', 'discard-btn', 'continue-btn', 'speak-btn']) {
+    const el = $(id);
+    if (el) el.disabled = busy;
+  }
+}
+
+function logRound(round) {
+  state.rounds.push(round);
+  state.lastRound = round;
   renderSession();
 }
 
 function renderSession() {
-  const el = document.getElementById('session-log');
-  if (!session.length) {
-    el.innerHTML = '<p class="note">no attempts this session — dry run or score a directive to log one.</p>';
+  const el = $('session-log');
+  if (!state.rounds.length) {
+    el.innerHTML = '<p class="note">no rounds this session — render a comment to start one.</p>';
     return;
   }
-  el.innerHTML = session.map((a, i) => `
-    <div class="sess-row">
-      <span class="tag ${a.committed ? 'ok' : ''}">${a.committed ? 'committed' : a.kind}</span>
-      <span class="sess-text">${esc(a.directive)}</span>
-      <span class="sess-meta">${esc(a.summary)}</span>
-    </div>`).join('');
+  el.innerHTML = state.rounds.map(r => {
+    const tag = r.approved ? 'approved' : (r.kind === 'render' ? 'not approved' : r.kind);
+    const where = r.storage === 'browser' ? 'saved in this browser' : 'written to the repository';
+    const tip = `Round ${r.n}: ${r.directive}. ${r.approved
+      ? `Approved — ${where}${r.revisionPath ? ' as ' + r.revisionPath : ''}.`
+      : 'Not approved — nothing written.'} ${r.summary || ''}`;
+    return `
+    <div class="sess-row" tabindex="0" role="listitem" aria-label="${escAttr(tip)}" data-tip="${escAttr(tip)}">
+      <span class="tag ${r.approved ? 'ok' : ''}">${esc(tag)}</span>
+      <span class="sess-text">${esc(r.directive)}</span>
+      <span class="sess-meta">${esc(r.summary || '')}</span>
+    </div>`;
+  }).join('');
 }
 
-function attemptSummaryFor(kind, payload) {
-  if (kind === 'dry-run') {
-    const keys = Object.keys((payload && payload.changes) || {});
-    return keys.length ? `changed: ${keys.join(', ')}` : 'no-op';
-  }
-  // score
-  const b = payload.base, c = payload.candidate;
-  const bits = [];
-  bits.push(c.ok ? 'gate passing' : 'gate FAILING');
-  if (c.coverage.exercised !== b.coverage.exercised) bits.push(`coverage ${b.coverage.exercised}→${c.coverage.exercised}`);
-  return bits.join(' · ');
+function changedSummary(payload) {
+  const keys = Object.keys((payload && payload.changes) || {});
+  return keys.length ? `changed: ${keys.join(', ')}` : 'no-op';
 }
-
-// Runner args are repo-relative (the CLI resolves against the repo root);
-// page fetches are docs/workbench-relative. Matches detail.html's pane.
-function currentSeedPath() { return currentSeed ? `seeds/${currentSeed.file}` : null; }
-function currentEra() { return document.getElementById('era-select').value; }
 
 async function renderStudy() {
-  const el = document.getElementById('study-log');
-  if (!currentSeed) { el.innerHTML = '<p class="note">pick a work first</p>'; return; }
-  const d = await loadJSON(`data/seeds/${currentSeed.work_id}.directives.json`);
-  const rows = (d && d.directives || []).map(x => `
+  const el = $('study-log');
+  if (!state.seed) { el.innerHTML = '<p class="note">pick a seeded work first</p>'; return; }
+  const d = await loadJSON(`data/seeds/${state.seed.work_id}.directives.json`);
+  const rows = ((d && d.directives) || []).map(x => `
     <div class="probe"><span>${esc(x.slug)}</span>
       <span class="tag ${x.lineage === 'verified' ? 'ok' : ''}">${esc(x.lineage)}</span></div>
     <div class="probe-detail"><p class="note">${esc(x.text)}</p></div>`).join('');
   el.innerHTML = rows || '<p class="note">no directives committed yet</p>';
 }
 
-function refreshBaseNote() {
-  const el = document.getElementById('base-note');
-  el.textContent = currentSeed ? `base: ${currentSeed.work_id} ${currentSeed.file}` : '';
+// --- the actions ---
+
+const SAMPLES_HOSTED_MSG = 'The sampled instrument library is not part of this page, so '
+  + 'the samples tier cannot play here. The sine tier is synthesised in your browser — '
+  + 'pick sine to hear the coaching.';
+
+// --- where state lives: the runner writes the repo, the static page writes
+//     this browser. Approve is the only action that saves anything, in either
+//     mode, and the page says which one it is before you press it.
+
+function hostedKey(workId) { return `rubato.coach.v1.${workId}`; }
+
+function hostedDoc(workId) {
+  try {
+    const raw = localStorage.getItem(hostedKey(workId));
+    const doc = raw ? JSON.parse(raw) : null;
+    if (doc && typeof doc === 'object') {
+      doc.revisions = Array.isArray(doc.revisions) ? doc.revisions : [];
+      doc.rounds = Array.isArray(doc.rounds) ? doc.rounds : [];
+      return doc;
+    }
+  } catch (e) { /* corrupt or blocked storage: start clean */ }
+  return { revisions: [], rounds: [] };
 }
 
-async function init() {
-  seedIndex = await loadJSON('data/seeds/index.json') || { seeds: [] };
-  const workSel = document.getElementById('work-select');
-  const seedSel = document.getElementById('seed-select');
-  const works = [...new Set(seedIndex.seeds.map(e => e.work_id))];
-  workSel.innerHTML = works.map(w => `<option value="${esc(w)}">${esc(w)}</option>`).join('')
-    || '<option value="">no seeds</option>';
-
-  function pickSeed() {
-    const wid = workSel.value;
-    const revs = seedIndex.seeds.filter(e => e.work_id === wid);
-    seedSel.innerHTML = revs.map((e, i) => `<option value="${i}">${esc(e.file)}</option>`).join('');
-    const entry = revs[Number(seedSel.value) || 0];
-    currentSeed = entry ? { work_id: entry.work_id, file: entry.file } : null;
-    refreshBaseNote();
-    renderStudy();
+function saveHostedDoc(workId, doc) {
+  try {
+    localStorage.setItem(hostedKey(workId), JSON.stringify(doc));
+    return true;
+  } catch (e) {
+    return false;
   }
-  workSel.addEventListener('change', pickSeed);
-  seedSel.addEventListener('change', pickSeed);
-  if (works.length) pickSeed();
+}
 
-  const input = document.getElementById('directive-input');
+// The seed object a revision file refers to: a committed revision from the
+// offline seed pack, or one this browser approved earlier.
+function seedObjectFor(file) {
+  if (!file) return null;
+  const rev = state.revisions.find(r => r.file === file);
+  if (rev) return Object.assign({ work_id: state.workKey }, rev);
+  const saved = (state.hosted.revisions || []).find(r => r.file === file);
+  if (saved && saved.seed) return Object.assign({ work_id: state.workKey }, saved.seed);
+  return null;
+}
 
-  document.getElementById('dry-run-btn').onclick = async () => {
-    const text = input.value.trim();
-    if (!text) { setStatus('enter a directive first.'); return; }
-    if (!currentSeedPath()) { setStatus('pick a work first.'); return; }
-    setStatus('dry-running…');
-    const j = await post('muse_rehearse.dry-run', [currentSeedPath(), text, '--era', currentEra()]);
-    if (!j.ok) { setPreview(''); setStatus(`error: ${j.error || (j.stderr || '').trim() || 'dry run failed'}`); return; }
-    let diff = null;
-    try { diff = JSON.parse(j.stdout); } catch (e) { diff = null; }
-    setPreview(diff ? diffTable(diff) : `<pre>${esc(j.stdout || '')}</pre>`);
+function compactRound(r) {
+  return {
+    n: r.n, directive: r.directive, kind: r.kind, approved: !!r.approved,
+    summary: r.summary || '', at: r.at || '', tier: r.tier || '',
+    duration_sec: r.candidate ? r.candidate.duration_sec : null,
+    notes: r.candidate ? r.candidate.notes : null,
+    sha256: r.candidate ? r.candidate.sha256 : null,
+    revisionPath: r.revisionPath || '', storage: r.storage || '',
+  };
+}
+
+// --- the offline engine: compile, score and render inside this page ---
+
+function localRender(seedObj, tier) {
+  if (!state.score) throw new Error('this work has no offline score pack');
+  const r = CoachEngine.renderSeed(seedObj, state.score);
+  const bytes = CoachEngine.wavBytes(r.samples, r.sample_rate);
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+  state.blobs.push(url);
+  return CoachEngine.sha256Hex(bytes).then((sha256) => ({
+    kind: 'render',
+    tier: 'sine',
+    library: 'browser sine — no setup, no key',
+    wav: url,
+    duration_sec: r.duration_sec,
+    notes: r.notes,
+    sha256,
+  }));
+}
+
+function sameJSON(a, b) { return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b); }
+
+function localScore(seedObj, text, era) {
+  const directive = CoachEngine.parseDirective(text, seedObj, state.score);
+  const candidate = CoachEngine.compileDirective(directive, seedObj, era, state.score, state.eras);
+  const changed = [];
+  for (const section of ['params', 'philosophy', 'variation_points', 'assertions']) {
+    if (!sameJSON(seedObj[section], candidate[section])) changed.push(section);
+  }
+  const baseView = CoachEngine.scoreSeed(seedObj, state.score, era, state.eras);
+  const candView = CoachEngine.scoreSeed(candidate, state.score, era, state.eras);
+  return {
+    directive: text,
+    summary: CoachEngine.describeDirective(directive, state.score),
+    changed: changed.sort(),
+    base: baseView,
+    candidate: candView,
+    delta_curves: baseView.delta_curves,
+    seed: candidate,
+  };
+}
+
+function revokeUnusedBlobs() {
+  // Keep every blob URL that is still owned by the base cache or loaded in a
+  // player. Only older candidate renders that nothing points at are revoked.
+  const keep = new Set();
+  for (const b of state.baseCache.values()) {
+    if (b && b.wav) keep.add(b.wav);
+  }
+  for (const id of ['base-audio', 'coach-audio']) {
+    const src = $(id) && $(id).getAttribute('src');
+    if (src) keep.add(src);
+  }
+  const remaining = [];
+  for (const url of state.blobs) {
+    if (keep.has(url)) { remaining.push(url); continue; }
+    try { URL.revokeObjectURL(url); } catch (e) {}
+  }
+  state.blobs = remaining;
+}
+
+// --- actions ---
+
+async function dryRun() {
+  const text = $('directive-input').value.trim();
+  const problem = directiveProblem(text);
+  if (problem) { showDirectiveError(problem); return; }
+  clearDirectiveError();
+  if (!state.seed) { setStatus('pick a seeded work first.'); return; }
+  if (state.mode === 'hosted') {
+    let score;
+    try { score = localScore(state.seedObj, text, currentEra()); }
+    catch (e) { setStatus(`this comment cannot compile: ${e.message}. Nothing was written.`, 'warn'); return; }
+    setPreview(diffTable({ changes: changedSections(state.seedObj, score.seed) }));
     setStatus('dry run complete — nothing written.');
-    if (diff) logAttempt(text, 'dry-run', attemptSummaryFor('dry-run', diff));
-  };
+    logRound({ n: state.rounds.length + 1, directive: text, kind: 'dry run',
+               approved: false, summary: changedSummary({ changes: changedSections(state.seedObj, score.seed) }),
+               at: new Date().toISOString() });
+    return;
+  }
+  setStatus('dry-running…');
+  const diff = await runJSON('muse_rehearse.dry-run', [currentSeedPath(), text, '--era', currentEra()]);
+  if (!diff) return;
+  setPreview(diffTable(diff));
+  setStatus('dry run complete — nothing written.');
+  logRound({ n: state.rounds.length + 1, directive: text, kind: 'dry run',
+             approved: false, summary: changedSummary(diff), at: new Date().toISOString() });
+}
 
-  document.getElementById('score-btn').onclick = async () => {
-    const text = input.value.trim();
-    if (!text) { setStatus('enter a directive first.'); return; }
-    if (!currentSeedPath()) { setStatus('pick a work first.'); return; }
+function changedSections(baseSeed, candidate) {
+  const out = {};
+  for (const section of ['params', 'philosophy', 'variation_points', 'assertions']) {
+    if (!sameJSON(baseSeed[section], candidate[section])) {
+      out[section] = { from: baseSeed[section], to: candidate[section] };
+    }
+  }
+  return out;
+}
+
+function showSummary(score, text) {
+  $('coach-summary').hidden = false;
+  $('coach-summary').innerHTML = `<p class="summary-head">What changed — “${esc(text)}”</p>
+    <ul class="summary-list">${(score.summary || []).map(s => `<li>${esc(s)}</li>`).join('') || '<li>no audible change</li>'}</ul>
+    <p class="note">compiled params: ${(score.changed || []).map(esc).join(', ') || 'none (no-op)'} · nothing written.</p>`;
+}
+
+async function scoreOnly() {
+  const text = $('directive-input').value.trim();
+  const problem = directiveProblem(text);
+  if (problem) { showDirectiveError(problem); return; }
+  clearDirectiveError();
+  if (!state.seed) { setStatus('pick a seeded work first.'); return; }
+  let score;
+  if (state.mode === 'hosted') {
+    try { score = localScore(state.seedObj, text, currentEra()); }
+    catch (e) { setStatus(`this comment cannot compile: ${e.message}. Nothing was written.`, 'warn'); return; }
+  } else {
     setStatus('scoring…');
-    const j = await post('muse_rehearse.score-dry-run', [currentSeedPath(), text, '--era', currentEra()]);
-    if (!j.ok) { setPreview(''); setStatus(`error: ${j.error || (j.stderr || '').trim() || 'score failed'}`); return; }
-    let s = null;
-    try { s = JSON.parse(j.stdout); } catch (e) { s = null; }
-    if (!s || !s.base) { setPreview(`<pre>${esc(j.stdout || '')}</pre>`); setStatus('score returned no probe comparison.'); return; }
-    setPreview(scoreTable(s));
-    setStatus('score complete — nothing written.');
-    logAttempt(text, 'score', attemptSummaryFor('score', s));
-  };
-
-  document.getElementById('listen-btn').onclick = async () => {
-    const text = input.value.trim();
-    if (!text) { setStatus('enter a directive first.'); return; }
-    if (!currentSeedPath()) { setStatus('pick a work first.'); return; }
-    setStatus('rendering…');
-    const tier = document.getElementById('listen-tier').value;
-    const j = await post('muse_rehearse.render-dry-run', [currentSeedPath(), text, '--era', currentEra(), '--tier', tier]);
-    if (!j.ok) {
-      const msg = (j.stderr || '').trim() || 'render failed';
-      setStatus(`error: ${msg}. The samples tier needs RUBATO_SAMPLE_ROOT on the runner.`);
+    score = await runJSON('muse_rehearse.score-dry-run', [currentSeedPath(), text, '--era', currentEra()]);
+    if (!score || !score.base) {
+      if (score) setStatus('the score came back without a base comparison — nothing written.', 'warn');
       return;
     }
-    let r = null;
-    try { r = JSON.parse(j.stdout); } catch (e) { r = null; }
-    if (!r || !r.wav) { setStatus('render returned no audio.'); return; }
-    const audio = document.getElementById('coach-audio');
-    audio.style.display = '';
-    audio.src = r.wav;
-    audio.play().catch(() => {});
-    setStatus(`rendered (${r.tier}${r.library ? ' · ' + r.library : ''}) — ${r.duration_sec}s · ${r.notes} notes. Playing the candidate.`);
-    logAttempt(text, 'listen', `${r.tier} · ${r.duration_sec}s · ${r.notes} notes`);
-  };
+  }
+  setPreview(scoreTable(score));
+  showSummary(score, text);
+  setStatus('score complete — nothing written.');
+  logRound({ n: state.rounds.length + 1, directive: text, kind: 'score',
+             approved: false, summary: (score.summary || []).join('; ') || changedSummary(score),
+             at: new Date().toISOString() });
+}
 
-  document.getElementById('commit-btn').onclick = async () => {
-    const text = input.value.trim();
-    if (!text) { setStatus('enter a directive first.'); return; }
-    if (!currentSeedPath()) { setStatus('pick a work first.'); return; }
-    const slug = rehearseSlug(text);
-    if (!slug) { setStatus('directive has no usable slug.'); return; }
-    setStatus('committing…');
-    const j = await post('muse_rehearse.commit', [currentSeedPath(), slug, text, '--era', currentEra()]);
-    if (j.ok) {
-      const last = session[session.length - 1];
-      if (last && last.directive === text) last.committed = true;
-      renderSession();
-      renderStudy();
+async function listenOnly() {
+  const text = $('directive-input').value.trim();
+  const problem = directiveProblem(text);
+  if (problem) { showDirectiveError(problem); return; }
+  clearDirectiveError();
+  if (!state.seed) { setStatus('pick a seeded work first.'); return; }
+  if (state.mode === 'hosted' && currentTier() === 'samples') { setStatus(SAMPLES_HOSTED_MSG, 'warn'); return; }
+  const tier = currentTier();
+  let cand;
+  if (state.mode === 'hosted') {
+    setStatus('rendering your comment in this browser…');
+    let score;
+    try { score = localScore(state.seedObj, text, currentEra()); }
+    catch (e) { setStatus(`this comment cannot compile: ${e.message}. Nothing was rendered.`, 'warn'); return; }
+    cand = await localRender(score.seed, 'sine');
+  } else {
+    setStatus('rendering your comment…');
+    cand = await runJSON('muse_rehearse.render-dry-run',
+      [currentSeedPath(), text, '--era', currentEra(), '--tier', tier], tier);
+  }
+  if (!cand || !cand.wav) {
+    if (cand) setStatus('no coached audio came back — nothing written.', 'warn');
+    return;
+  }
+  $('players').hidden = false;
+  loadAudio('coach-audio', cand.wav);
+  revokeUnusedBlobs();
+  setStatus(`render complete — coached audio ready (${cand.tier}${cand.library ? ' · ' + cand.library : ''}) · ${cand.duration_sec}s · ${cand.notes} notes. Press Play base to compare.`);
+  logRound({ n: state.rounds.length + 1, directive: text, kind: 'listen', approved: false,
+             summary: `${cand.tier} · ${cand.duration_sec}s · ${cand.notes} notes`,
+             candidate: cand, tier: cand.tier, at: new Date().toISOString() });
+}
+
+async function playBase() {
+  if (!state.seed) { setStatus('pick a seeded work first.'); return; }
+  if (state.mode === 'hosted' && currentTier() === 'samples') { setStatus(SAMPLES_HOSTED_MSG, 'warn'); return; }
+  const tier = state.mode === 'hosted' ? 'sine' : currentTier();
+  setStatus('rendering the base playback…');
+  const base = await ensureBase(tier);
+  if (!base) return;
+  $('players').hidden = false;
+  loadAudio('base-audio', base.wav);
+  revokeUnusedBlobs();
+  setStatus(`base ready — the seed as it stands (${base.tier}${base.library ? ' · ' + base.library : ''}) · ${base.duration_sec}s · ${base.notes} notes. Writes only a temporary WAV.`);
+  setFlow('write');
+}
+
+async function ensureBase(tier) {
+  const key = `${state.seed.file}|${tier}`;
+  if (state.baseCache.has(key)) return state.baseCache.get(key);
+  if (state.mode === 'hosted') {
+    if (!state.score) { setStatus('this work has no offline score pack, so the base cannot be rendered here.', 'warn'); return null; }
+    const base = await localRender(state.seedObj, 'sine');
+    state.baseCache.set(key, base);
+    return base;
+  }
+  const base = await runJSON('muse_rehearse.render-base', [currentSeedPath(), '--tier', tier], tier);
+  if (!base || !base.wav) {
+    if (base) setStatus('the runner returned no base audio. Nothing was written.', 'warn');
+    return null;
+  }
+  state.baseCache.set(key, base);
+  return base;
+}
+
+async function renderRound() {
+  const text = $('directive-input').value.trim();
+  const problem = directiveProblem(text);
+  if (problem) { showDirectiveError(problem); return; }
+  clearDirectiveError();
+  if (!state.seed) { setStatus('pick a seeded work first.'); return; }
+  if (state.mode === 'hosted' && currentTier() === 'samples') { setStatus(SAMPLES_HOSTED_MSG, 'warn'); return; }
+  const tier = currentTier();
+  const seedFile = state.seed.file;
+  const seedPath = currentSeedPath();
+  const era = currentEra();
+  setBusy(true);
+  setStatus(state.mode === 'hosted'
+    ? 'rendering your comment in this browser — base, score, then coached audio…'
+    : 'rendering your comment — base, then score, then coached audio…');
+  try {
+    let base, score, cand;
+    if (state.mode === 'hosted') {
+      try { score = localScore(state.seedObj, text, era); }
+      catch (e) { setStatus(`this comment cannot compile: ${e.message}. Nothing was rendered.`, 'warn'); return; }
+      base = await ensureBase('sine');
+      if (!base) return;
+      cand = await localRender(score.seed, 'sine');
+    } else {
+      base = await ensureBase(tier);
+      if (!base) return;
+      score = await runJSON('muse_rehearse.score-dry-run', [seedPath, text, '--era', era]);
+      if (!score) return;
+      cand = await runJSON('muse_rehearse.render-dry-run',
+        [seedPath, text, '--era', era, '--tier', tier], tier);
     }
-    setStatus(j.ok
-      ? `committed — ${(j.stdout || '').trim().split('\n').join(' · ')}`
-      : `error: ${j.error || (j.stderr || '').trim() || 'commit failed'}`);
-  };
+    if (!cand || !cand.wav) {
+      if (cand) setStatus('no coached audio came back — nothing written.', 'warn');
+      return;
+    }
+    $('players').hidden = false;
+    loadAudio('base-audio', base.wav);
+    loadAudio('coach-audio', cand.wav);
+    revokeUnusedBlobs();
+    $('coach-summary').hidden = false;
+    $('coach-summary').innerHTML = summaryHtml(score, base, cand, text);
+    setPreview(scoreTable(score));
+    resetDecision();
+    const round = {
+      n: state.rounds.length + 1, directive: text, kind: 'render', approved: false,
+      summary: (score.summary || []).join('; ') || changedSummary(score),
+      base, candidate: cand, score, tier: cand.tier, baseSeedFile: seedFile,
+      candidateSeed: score.seed || null, at: new Date().toISOString(),
+    };
+    logRound(round);
+    setFlow('listen');
+    const differs = base.sha256 !== cand.sha256;
+    setStatus(`rendering complete — base and coached audio are ready (${cand.tier}). ${differs ? 'The coached render differs from the base.' : 'The coached render is identical to the base — the comment changed nothing audible.'} ${state.mode === 'hosted' ? 'Approve saves it in this browser; Continue keeps coaching without saving.' : 'Approve to save it, or continue coaching.'}`);
+  } finally {
+    setBusy(false);
+  }
+}
 
-  document.getElementById('discard-btn').onclick = () => {
-    input.value = '';
-    setPreview('');
-    setStatus('discarded — nothing written.');
-  };
+function rehearseSlug(text) {
+  return String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
 
-  document.getElementById('clear-btn').onclick = () => {
-    session.length = 0;
+function addRevisionOption(revisionPath) {
+  if (!revisionPath) return;
+  const file = revisionPath.replace(/^.*\//, '');
+  const sel = $('seed-select');
+  if ([...sel.options].some(o => o.value === file)) return;
+  const opt = document.createElement('option');
+  opt.value = file;
+  opt.textContent = `${file} (just approved)`;
+  sel.appendChild(opt);
+  sel.value = file;
+  state.seed = { work_id: state.workKey, file };
+  state.seedObj = seedObjectFor(file);
+  updateScorePanel();
+}
+
+async function approveRound() {
+  const round = state.lastRound;
+  if (!round || round.kind !== 'render') {
+    setStatus('render a comment first — Approve saves the rendering you just heard.', 'warn');
+    return;
+  }
+  if (!state.seed) { setStatus('pick a seeded work first.'); return; }
+  const slug = rehearseSlug(round.directive);
+  if (!slug) { setStatus('this comment has no usable filename — add a word to it.', 'warn'); return; }
+  if (state.mode === 'hosted') { approveHosted(round, slug); return; }
+  setBusy(true);
+  setStatus('approving — writing the comment and its revision to the repository…');
+  try {
+    const j = await run('muse_rehearse.commit',
+      [currentSeedPath(), slug, round.directive, '--era', currentEra()]);
+    if (!j.ok) {
+      setStatus(`Approve failed: ${failureText(j) || 'the runner returned no explanation'}. Nothing was saved.`, 'warn');
+      return;
+    }
+    const out = (j.stdout || '').trim();
+    const directivePath = (out.match(/directive:\s*(\S+)/) || [])[1] || '';
+    const revisionPath = (out.match(/revision:\s*(\S+)/) || [])[1] || '';
+    round.approved = true;
+    round.storage = 'repository';
+    round.directivePath = directivePath;
+    round.revisionPath = revisionPath;
     renderSession();
-  };
+    await renderStudy();
+    addRevisionOption(revisionPath);
+    updateSaveState();
+    setFlow('export');
+    showApprovedDecision(`written to the repository as ${revisionPath || 'a new revision'}`);
+    setStatus(`approved — wrote ${directivePath || 'the directive'} and ${revisionPath || 'the revision'} to the repository.${revisionPath ? ` ${revisionPath.replace(/^.*\//, '')} is now the seed for the next round.` : ''}`);
+  } finally {
+    setBusy(false);
+  }
+}
 
-  document.getElementById('export-btn').onclick = () => {
+function approveHosted(round, slug) {
+  const workId = state.workKey;
+  const doc = hostedDoc(workId);
+  const n = (doc.revisions || []).length + 1;
+  const file = `${workId}.hosted.${n}.seed.yaml`;
+  const revision = {
+    file,
+    label: `round ${round.n} — ${round.directive}`,
+    directive: round.directive,
+    slug,
+    base: round.baseSeedFile || (state.seed && state.seed.file) || '',
+    approved_at: new Date().toISOString(),
+    tier: round.tier || 'sine',
+    summary: round.summary || '',
+    seed: round.candidateSeed,
+  };
+  round.approved = true;
+  round.storage = 'browser';
+  round.revisionPath = file;
+  doc.revisions = (doc.revisions || []).concat([revision]);
+  doc.last_approved = file;
+  doc.rounds = state.rounds.map(compactRound);
+  if (!saveHostedDoc(workId, doc)) {
+    round.approved = false;
+    round.storage = '';
+    round.revisionPath = '';
+    renderSession();
+    setStatus('this browser refused to store the approval (storage full or blocked) — nothing was saved.', 'warn');
+    return;
+  }
+  state.hosted = doc;
+  renderSession();
+  fillSeedPicker();
+  updateSaveState();
+  setFlow('export');
+  showApprovedDecision(`saved in this browser as ${file}`);
+  setStatus(`approved — saved “${round.directive}” and its compiled revision as ${file} in this browser. Nothing was written to the repository; Export session JSON to keep a copy. ${file} is now the seed for the next round.`);
+}
+
+function continueCoaching() {
+  const round = state.lastRound;
+  if (round && round.kind === 'render' && !round.approved) {
+    round.continued = true;
+    renderSession();
+  }
+  $('directive-input').value = '';
+  $('directive-input').focus();
+  $('decision').hidden = true;
+  setStatus('continuing — nothing written. The last round stays in the session log as not approved, and the base seed is unchanged, so your next comment is a fresh alternative.');
+  setFlow('write');
+}
+
+function discard() {
+  $('directive-input').value = '';
+  setPreview('');
+  $('coach-summary').hidden = true;
+  $('coach-summary').innerHTML = '';
+  $('decision').hidden = true;
+  setStatus('discarded — nothing written.');
+}
+
+function playBoth() {
+  const b = $('base-audio'), c = $('coach-audio');
+  if (!b.src || !c.src) {
+    setStatus('render first — there is no base/coached pair to compare yet.');
+    return;
+  }
+  c.pause();
+  b.currentTime = 0;
+  b.play().catch(() => {});
+  const playCoached = () => { c.currentTime = 0; c.play().catch(() => {}); };
+  b.addEventListener('ended', playCoached, { once: true });
+  // If playback never starts (autoplay policy), still let the user hear the pair.
+  setTimeout(() => { if (b.paused && c.paused) playCoached(); }, 3000);
+  setStatus('playing base, then coached — listen for the difference.');
+}
+
+// --- speech to text ---
+
+function initSpeech() {
+  const btn = $('speak-btn');
+  const hint = $('speech-hint');
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    btn.disabled = true;
+    btn.setAttribute('aria-disabled', 'true');
+    btn.setAttribute('data-tip', 'Speak needs a browser with speech recognition — Chrome, Edge or Safari. Typing your comment works everywhere.');
+    hint.textContent = 'speech to text needs Chrome, Edge or Safari — typing works here.';
+    return;
+  }
+  btn.addEventListener('click', () => {
+    if (state.listening) { stopListening(); return; }
+    startListening(SpeechRec);
+  });
+}
+
+function setListening(on) {
+  state.listening = on;
+  const btn = $('speak-btn');
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  btn.textContent = on ? 'Stop listening' : 'Speak';
+}
+
+function startListening(SpeechRec) {
+  const hint = $('speech-hint');
+  let rec;
+  try {
+    rec = new SpeechRec();
+  } catch (e) {
+    setStatus('speech could not start in this browser — typing works.', 'warn');
+    return;
+  }
+  rec.lang = document.documentElement.lang || 'en-GB';
+  rec.interimResults = true;
+  rec.continuous = false;
+  state.recognition = rec;
+
+  rec.onresult = (ev) => {
+    let interim = '';
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const result = ev.results[i];
+      const transcript = (result[0] && result[0].transcript) || '';
+      if (result.isFinal) {
+        const input = $('directive-input');
+        const existing = input.value.trim();
+        input.value = (existing ? existing + ' ' : '') + transcript.trim();
+        input.focus();
+      } else {
+        interim += transcript;
+      }
+    }
+    hint.textContent = interim
+      ? `listening… “${interim}”`
+      : 'speech writes into the box; it never submits.';
+  };
+  rec.onerror = (ev) => {
+    const code = ev && ev.error;
+    const messages = {
+      'not-allowed': 'Microphone permission was denied. Allow the microphone in your browser, or type the comment instead.',
+      'service-not-allowed': 'This browser will not run speech recognition here. Type the comment instead.',
+      'no-speech': 'No speech heard — try again, or type the comment.',
+      'audio-capture': 'No microphone was found. Type the comment instead.',
+      'network': 'Speech recognition needs a network connection. Type the comment instead.',
+    };
+    setStatus(messages[code] || `speech stopped (${code || 'unknown reason'}) — type the comment instead.`, 'warn');
+    setListening(false);
+    hint.textContent = 'speech writes into the box; it never submits.';
+  };
+  rec.onend = () => {
+    setListening(false);
+    if (hint.textContent.startsWith('listening')) {
+      hint.textContent = 'speech writes into the box; it never submits.';
+    }
+  };
+  try {
+    rec.start();
+    setListening(true);
+    setStatus('listening — speak your comment. Click Speak again to stop.');
+  } catch (e) {
+    setStatus('speech could not start in this browser — typing works.', 'warn');
+    setListening(false);
+  }
+}
+
+function stopListening() {
+  const rec = state.recognition;
+  if (rec) { try { rec.stop(); } catch (e) {} }
+  setListening(false);
+  $('speech-hint').textContent = 'speech writes into the box; it never submits.';
+  setStatus('stopped listening — your words stay in the comment box until you render.');
+}
+
+// --- wiring ---
+
+function wireControls() {
+  $('work-select').addEventListener('change', async () => {
+    const file = $('work-select').value;
+    state.work = state.works.find(w => w.file === file) || null;
+    await loadWorkData();
+    fillSeedPicker();
+    updateScorePanel();
+    renderSession();
+    await renderStudy();
+    setStatus(state.seed
+      ? `opened ${workKeyOf(file)} — ${state.work.notes} notes, ${state.work.parts} parts. Comment on the seed when you are ready.`
+      : `opened ${workKeyOf(file)} — this work has no seed revisions yet, so there is nothing to coach.`);
+  });
+  $('seed-select').addEventListener('change', () => {
+    const file = $('seed-select').value;
+    state.seed = file ? { work_id: state.workKey, file } : null;
+    state.seedObj = seedObjectFor(file);
+    state.baseCache.clear();
+    updateCoachingAvailability();
+    updateScorePanel();
+    renderStudy();
+  });
+  $('era-select').addEventListener('change', () => {
+    setStatus(`era budget: ${currentEra()} — bounds how far a comment may move tempo, dynamics and rubato.`);
+  });
+  $('listen-tier').addEventListener('change', () => {
+    if (state.mode === 'hosted' && currentTier() === 'samples') { setStatus(SAMPLES_HOSTED_MSG, 'warn'); return; }
+    setStatus(currentTier() === 'samples'
+      ? 'tier: samples — higher quality; needs the sampled instrument library, which is not part of this page.'
+      : 'tier: sine — instant stand-in, synthesised here, needs no setup.');
+  });
+
+  $('directive-input').addEventListener('input', () => {
+    clearDirectiveError();
+    if ($('directive-input').value.trim()) setFlow('render');
+  });
+
+  $('render-btn').addEventListener('click', renderRound);
+  $('dry-run-btn').addEventListener('click', dryRun);
+  $('score-btn').addEventListener('click', scoreOnly);
+  $('listen-btn').addEventListener('click', listenOnly);
+  $('commit-btn').addEventListener('click', approveRound);
+  $('continue-btn').addEventListener('click', continueCoaching);
+  $('discard-btn').addEventListener('click', discard);
+  $('base-play-btn').addEventListener('click', playBase);
+  $('compare-btn').addEventListener('click', playBoth);
+
+  $('clear-btn').addEventListener('click', () => {
+    state.rounds.length = 0;
+    state.lastRound = null;
+    renderSession();
+    setStatus('session log cleared — nothing written.');
+  });
+
+  $('export-btn').addEventListener('click', () => {
     const blob = new Blob([JSON.stringify({
-      work_id: currentSeed && currentSeed.work_id,
-      seed: currentSeed && currentSeed.file,
+      work_id: state.work ? workKeyOf(state.work.file) : null,
+      seed: state.seed ? state.seed.file : null,
       era: currentEra(),
-      attempts: session,
+      tier: currentTier(),
+      mode: state.mode,
+      storage: state.mode === 'hosted' ? 'browser (localStorage)' : 'repository',
+      attempts: state.rounds.map(compactRound),
     }, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `coaching-session-${currentSeed ? currentSeed.work_id : 'none'}.json`;
+    a.download = `coaching-session-${state.work ? workKeyOf(state.work.file) : 'none'}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
-  };
+    setFlow('done');
+    setStatus(`exported ${state.rounds.length} round(s) as JSON — nothing was written to git.`);
+  });
 }
 
-init().catch(e => { setStatus(`load error: ${e}`); });
+// --- mode: runner (repo writes) vs static host (browser writes) ---
+
+// The host declares itself, so the page never probes /api: the runner adds
+// <meta name="muse-runner-url"> to the HTML it serves, and a static host
+// serves the file unmarked. No runner → the browser is the whole backend.
+function runnerConfigured() {
+  const meta = document.querySelector('meta[name="muse-runner-url"]');
+  const params = new URLSearchParams(location.search);
+  return params.has('runner') || !!window.MUSE_RUNNER_URL || meta !== null;
+}
+
+function applyMode() {
+  const hosted = state.mode === 'hosted';
+  $('mode-note').textContent = hosted
+    ? 'Coaching runs in this browser and saves in this browser — nothing is uploaded, and nothing is written to git.'
+    : 'runner connected — Approve writes the comment and its revision to the repository';
+  const commit = $('commit-btn');
+  commit.textContent = hosted ? 'Approve (save in this browser)' : 'Approve (Commit)';
+  commit.setAttribute('data-tip', hosted
+    ? 'Approve: saves this comment and its compiled revision in this browser, so a reload keeps it and the revision becomes the seed for the next round. Nothing is written to git.'
+    : 'Approve (Commit): saves this comment and its compiled revision to the repository. This is the only button on this page that writes to the repo.');
+  $('session-note').textContent = hosted
+    ? 'The log is kept in this browser and survives a reload; export it to keep a file. '
+      + 'Approve saves the comment and its revision in this browser too — nothing is '
+      + 'written to git.'
+    : 'The log lives in this page only; export it to keep a record. Approving a comment '
+      + 'writes the directive file and revision to the repo; the log itself is never committed.';
+  $('decision-note').textContent = decisionNoteText();
+  const samples = $('listen-tier').querySelector('option[value="samples"]');
+  if (samples) samples.textContent = hosted ? 'samples (not on this page)' : 'samples (quality)';
+  $('listen-tier').setAttribute('data-tip', hosted
+    ? 'Render tier: sine is the tier this page synthesises itself — it needs no setup and no key. Samples needs the sampled instrument library, which is not part of this page.'
+    : 'Render tier: sine is the instant stand-in that needs no setup; samples uses the sampled instrument library and needs the sample root configured on the runner.');
+  $('render-btn').setAttribute('data-tip', hosted
+    ? 'Render coaching: compiles your comment in this browser, renders the base and the coached version as sine audio, scores the change and plays both back. Writes nothing — not the repo, not this browser.'
+    : 'Render coaching: renders the base and the coached version, scores the change, and plays both back. Writes only temporary WAVs, not the repo.');
+  $('base-play-btn').setAttribute('data-tip', hosted
+    ? 'Play base: renders the selected seed with no comment and plays it, right here in the browser. Writes nothing.'
+    : 'Play base: renders the selected seed with no comment and plays it. Writes only a temporary WAV, not the repo.');
+  $('listen-btn').setAttribute('data-tip', hosted
+    ? 'Listen: compiles your comment and plays the coached sine audio in this browser. Writes nothing.'
+    : 'Listen: renders your comment as audio. Writes only a temporary WAV, not the repo.');
+  $('base-audio').setAttribute('data-tip', hosted
+    ? 'Base player: the seed with no comment applied, synthesised in this browser. Playing it writes nothing.'
+    : 'Base player: the selected seed with no comment applied. Rendering it writes only a temporary WAV.');
+  $('coach-audio').setAttribute('data-tip', hosted
+    ? 'Coached player: the seed with your comment compiled in, synthesised in this browser. Playing it writes nothing.'
+    : 'Coached player: the seed with your comment compiled in. Rendering it writes only a temporary WAV.');
+  $('compare-btn').setAttribute('data-tip', hosted
+    ? 'Play both: plays the base, then the coached render, so you can hear the difference in one go. Writes nothing.'
+    : 'Play both: plays the base, then the coached render, so you can hear the difference in one go. Writes nothing.');
+  $('dry-run-btn').setAttribute('data-tip', hosted
+    ? 'Dry run: shows which seed parameters your comment turns, compiled in this browser. Writes nothing.'
+    : 'Dry run: shows which seed parameters your comment turns, without audio or probes. Writes nothing.');
+  $('score-btn').setAttribute('data-tip', hosted
+    ? 'Score: compares the probes for the base and the coached seed — budget fit, assertions, coverage, the gate — computed in this browser. Writes nothing.'
+    : 'Score: compares the probes for the base and the coached seed — budget fit, assertions, coverage, the gate. Writes nothing.');
+}
+
+async function init() {
+  initTooltips();
+  wireControls();
+  initSpeech();
+  state.mode = runnerConfigured() ? 'runner' : 'hosted';
+  applyMode();
+  $('score-image').addEventListener('error', () => {
+    const img = $('score-image');
+    const fallback = $('score-fallback');
+    img.hidden = true;
+    img.removeAttribute('src');
+    fallback.hidden = false;
+    fallback.textContent = state.work
+      ? `The piano-roll image for ${workKeyOf(state.work.file)} could not be loaded.`
+      : 'The piano-roll image could not be loaded.';
+  });
+
+  const [worksDoc, erasDoc, seedsDoc, scoresDoc] = await Promise.all([
+    loadJSON('data/works.json'),
+    loadJSON('data/eras.json'),
+    loadJSON('data/seeds/index.json'),
+    loadJSON('data/scores/index.json'),
+  ]);
+  state.eras = erasDoc || { compile: {}, probes: {} };
+  state.scoreIndex = (scoresDoc && scoresDoc.works) || [];
+  state.works = (worksDoc && worksDoc.works) || [];
+  for (const entry of ((seedsDoc && seedsDoc.seeds) || [])) {
+    const list = state.seedByWork.get(entry.work_id) || [];
+    list.push(entry);
+    state.seedByWork.set(entry.work_id, list);
+  }
+  if (!state.works.length) {
+    setStatus('the work index could not be loaded — the score panel stays empty.', 'warn');
+  }
+  fillWorkPicker();
+  await loadWorkData();
+  fillSeedPicker();
+  updateScorePanel();
+  renderSession();
+  updateSaveState();
+  await renderStudy();
+  if (state.seed) {
+    setStatus(`opened ${workKeyOf(state.work.file)} — ${state.work.notes} notes, ${state.work.parts} parts. `
+      + 'Play base to hear the seed, then comment on it. Everything renders in this browser, and Approve saves here.');
+  }
+}
+
+init().catch((e) => { setStatus(`the console could not start: ${e && e.message ? e.message : e}`, 'warn'); });
 </script>
 </body>
 </html>

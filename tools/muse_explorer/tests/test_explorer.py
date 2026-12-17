@@ -22,6 +22,38 @@ def works(tmp_path_factory):
     return generate(str(out), quick=True), str(out)
 
 
+def test_workbench_data_carries_the_offline_score_pack(tmp_path):
+    """The hosted coaching console has no Python runner: it needs the score
+    notes, the seed revisions and the budget tables as JSON. Pinned here so a
+    generator change cannot quietly leave the page without them."""
+    import json
+
+    from muse_explorer.generate import generate_workbench
+
+    generate_workbench(str(tmp_path))
+    data = tmp_path / "data"
+    eras = json.loads((data / "eras.json").read_text())
+    assert eras["compile"]["baroque"]["tempo_pct"] == 0.25
+    assert eras["probes"]["baroque"]["tempo_bpm_min"] == 88
+
+    index = json.loads((data / "scores" / "index.json").read_text())
+    assert "bwv227.1" in index["works"]
+
+    score = json.loads((data / "scores" / "bwv227.1.score.json").read_text())
+    assert score["ppq"] == 2 and score["duration_ticks"] == 152
+    assert score["meter"] and score["tempo"]
+    notes = [n for p in score["parts"] for n in p["notes"]]
+    assert len(notes) == 279
+    assert all(set(n) == {"pitch", "onset", "duration"} for n in notes)
+
+    seeds = json.loads((data / "seeds" / "bwv227.1.seeds.json").read_text())
+    files = [r["file"] for r in seeds["revisions"]]
+    assert files[0] == "bwv227.1.seed.yaml"
+    base = seeds["revisions"][0]
+    assert base["params"]["tempo"]["default_bpm"] == 96
+    assert base["assertions"]["tempo_bounds"]["min_bpm"] == 60
+
+
 def test_works_json_covers_registry(works):
     entries, _ = works
     assert len(entries) == REGISTRY_FILES, "every corpus registry file must appear"

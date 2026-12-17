@@ -57,10 +57,52 @@ the same worker under `/workbench/`, with its data and the QA companion pages:
 The files live in R2 under `site/` (uploaded from `docs/`). Open
 `/workbench/detail.html?token=<CDN_TOKEN>` once: the worker sets a
 `rubato_token` cookie so the page's plain `fetch()` and `<audio>` calls stay
-authenticated. Note the Rehearse pane's Dry run/Commit buttons POST to
-`/api/run`, which needs the Python runner (`tools/muse_workbench_runner`) —
-unavailable on Workers — so they show the runner-unreachable note; the
-read/listen surface works fully.
+authenticated.
+
+### Coaching console on the hosted site
+
+`/workbench/coach.html` does **not** need the Python runner here. The page
+compiles a comment, scores it and synthesises the base and coached sine audio
+in the browser (`CoachEngine` in the page), so Play base, Render and Listen
+work with no `/api/run`, no sample library and no key. Approve saves the
+comment, the compiled revision and the session log in that browser's
+`localStorage` — it says so on the button, and nothing is written to the
+repository. The revision then appears in the seed picker, so the next comment
+builds on it, and Export session JSON carries every round.
+
+The one control that still needs a runner is the `samples` render tier: the
+page says so and keeps `sine` selected. The older Rehearse pane on
+`detail.html` still POSTs to `/api/run` for Dry run/Commit and shows the
+runner-unreachable note; use the coaching console instead.
+
+The runner (`tools/muse_workbench_runner`) remains the only path that writes
+to the repo. It serves the same page with a `<meta name="muse-runner-url">`
+marker in the HTML, which is how the console knows to commit for real; a
+static host serves the file unmarked and the page stays in browser mode.
+
+### Deploying the site
+
+The site is plain files: `docs/<path>` → R2 key `site/<path>`. A change to
+the console needs the page plus the data it reads (`data/eras.json`,
+`data/scores/`, `data/seeds/`). Stage only what changed and upload with the
+REST uploader (needs `CLOUDFLARE_API_TOKEN` with *Workers R2 Storage: Edit*;
+it is not in the repo and not in agent sandboxes):
+
+```sh
+tmp=$(mktemp -d)
+mkdir -p "$tmp/data/scores" "$tmp/data/seeds"
+cp docs/workbench/coach.html "$tmp/"
+cp docs/workbench/data/eras.json docs/workbench/data/works.json "$tmp/data/"
+cp docs/workbench/data/scores/*.json "$tmp/data/scores/"
+cp docs/workbench/data/seeds/*.seeds.json "$tmp/data/seeds/"
+cp docs/workbench/data/seeds/index.json "$tmp/data/seeds/"
+python3 tools/muse_cdn/scripts/r2_upload.py \
+  --account ff2867fbdc8024306badfd79f5f079f3 --bucket rubato-samples \
+  --src "$tmp" --prefix site/workbench
+```
+
+No Worker redeploy is needed for a page/data change; the Worker source only
+changes when its routes do.
 
 ## Agent usage
 

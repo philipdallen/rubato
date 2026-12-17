@@ -88,3 +88,37 @@ def test_render_dry_run_is_deterministic(tmp_path, capsys):
     b = json.loads(capsys.readouterr().out)
     assert a["wav"] == b["wav"]
     assert a["sha256"] == b["sha256"]
+
+
+# --- plain-language summary (the line the coaching console shows) ---
+
+def test_score_dry_run_carries_a_plain_language_summary(capsys):
+    """The payload explains the change in the conductor's words, not just
+    the knobs that turned: the console shows a sentence above the tables."""
+    rc = cli.main(["score-dry-run", SEED, "phrase: quieter at bar 8"])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["summary"] == [
+        "bar 8: the tempo eases and returns — a phrase-shaped breath"
+    ]
+
+
+def test_summary_names_the_region_and_direction(capsys):
+    rc = cli.main(["score-dry-run", SEED, "rebalance: bring P4 up at bar 5"])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["summary"] == ["bar 5: P4 louder (10% gain shift)"]
+
+
+def test_every_verb_gets_a_sentence(capsys):
+    for directive in ("rebalance: bring P1 up at ticks 480-960",
+                      "phrase: quieter into development",
+                      "tempo_arch: wider",
+                      "rubato: more",
+                      "hold: ticks 0-480"):
+        rc = cli.main(["score-dry-run", SEED, directive])
+        assert rc == 0, directive
+        out = json.loads(capsys.readouterr().out)
+        assert out["summary"] and all(s.strip() for s in out["summary"]), (
+            f"{directive} produced no plain-language summary")
+        assert not out["summary"][0].startswith(("params", "variation_points"))

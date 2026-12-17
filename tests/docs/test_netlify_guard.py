@@ -59,12 +59,22 @@ def test_live_smoke_test_is_gone():
     ), "the Tier 3 live-smoke test is back, but there is no hosted deploy to smoke"
 
 
+# Intentional hosted deploys: Cloudflare samples CDN and GitHub Pages workbench.
+# Netlify stays forbidden everywhere; any other workflow that mentions deploy
+# is still caught by this guard.
+KNOWN_HOSTED_DEPLOY_WORKFLOWS = {
+    ".github/workflows/deploy-muse-cdn.yml",
+    ".github/workflows/pages-workbench.yml",
+}
+
+
 def test_no_workflow_references_netlify_or_deploys():
     for rel, path in _live_files(".github/workflows/*.yml"):
         with open(path, encoding="utf-8") as fh:
             body = fh.read().lower()
         assert "netlify" not in body, f"{rel} references Netlify"
-        assert "deploy" not in body, f"{rel} looks like it may deploy"
+        if rel not in KNOWN_HOSTED_DEPLOY_WORKFLOWS:
+            assert "deploy" not in body, f"{rel} looks like it may deploy"
         assert "repository_dispatch" not in body, (
             f"{rel} has a dispatch hook — that was the retired deploy-trigger path"
         )

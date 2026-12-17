@@ -42,6 +42,9 @@ jobs:
           from pathlib import Path
 
           root = Path("_site/workbench")
+          gate_path = root / "gate.js"
+          gate = gate_path.read_text(encoding="utf-8")
+          gate_tag = "<script>" + chr(10) + gate + chr(10) + "</script>"
           for page in sorted(root.glob("*.html")):
               text = page.read_text(encoding="utf-8")
               lines = []
@@ -54,12 +57,16 @@ jobs:
                   text = text.replace(f'href="/workbench/{name}"', f'href="{name}"')
               text = text.replace('href="/index.html"', 'href="../"')
               text = text.replace("`/explorer/${", "`../explorer/${")
+              head_extra = '<link rel="icon" href="data:,">'
+              if page.name != "index.html":
+                  head_extra += gate_tag
               text = text.replace(
                   '<meta charset="utf-8">',
-                  '<meta charset="utf-8"><link rel="icon" href="data:,">',
+                  '<meta charset="utf-8">' + head_extra,
                   1,
               )
               page.write_text(text, encoding="utf-8")
+          gate_path.unlink()
           PY
           cat > _site/index.html <<'HTML'
           <!doctype html>

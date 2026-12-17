@@ -56,7 +56,7 @@ jobs:
               text = text.replace("`/explorer/${", "`../explorer/${")
               text = text.replace(
                   '<meta charset="utf-8">',
-                  '<meta charset="utf-8">\\n<link rel="icon" href="data:,">',
+                  '<meta charset="utf-8"><link rel="icon" href="data:,">',
                   1,
               )
               page.write_text(text, encoding="utf-8")

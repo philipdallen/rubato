@@ -303,11 +303,11 @@ difference, then approve it or keep coaching.</p>
       <button id="export-btn"
         data-tip="Export session JSON: downloads every round this session — comment, what changed, approved or not — as a JSON file. Writes nothing to the repo.">Export session JSON</button>
       <button id="clear-btn"
-        data-tip="Clear session: empties the session log on this page. Writes nothing; exported JSON is the only record kept.">Clear session</button>
+        data-tip="Clear session: clears the session log and this browser's saved round history. Approved seed revisions stay saved; export a JSON copy first if you want the log. Writes nothing to git.">Clear session</button>
     </div>
-    <p class="note" id="session-note">the log lives in this page only; export it to keep a
-    record. Approving a comment writes the directive file + revision to the repo; the log
-    itself is never committed.</p>
+    <p class="note" id="session-note">The session log lives in this page; approvals are saved in this
+    browser with their revisions and return after a reload. Export a JSON copy to keep the
+    full log. Nothing is written to git.</p>
   </section>
 </div>
 
@@ -1378,6 +1378,7 @@ function fillSeedPicker() {
     state.seedObj = null;
     updateCoachingAvailability();
     updateSeedBadge();
+    setFlow('seed');
     return;
   }
   sel.innerHTML = revs.map(e => `<option value="${escAttr(e.file)}">${esc(e.label)}</option>`).join('');
@@ -1640,6 +1641,37 @@ function decisionNoteText() {
       + 'alone, so the next comment is a fresh alternative.';
 }
 
+function clearSummary() {
+  const el = $('coach-summary');
+  el.hidden = true;
+  el.innerHTML = '';
+}
+
+function hideDecision() {
+  $('decision').hidden = true;
+  $('decision-actions').hidden = false;
+}
+
+// Drop the visible result of an old round when the work, seed or action changes.
+// The session log keeps its history; the audio and decision panels must not
+// keep pointing at a different work, seed or directive.
+function resetRoundOutput() {
+  state.lastRound = null;
+  clearSummary();
+  setPreview('');
+  hideDecision();
+  const players = $('players');
+  if (players) players.hidden = true;
+  for (const id of ['base-audio', 'coach-audio']) {
+    const el = $(id);
+    if (!el) continue;
+    try { el.pause(); } catch (e) {}
+    el.removeAttribute('src');
+    try { el.load(); } catch (e) {}
+  }
+  revokeUnusedBlobs();
+}
+
 function resetDecision() {
   $('decision').hidden = false;
   $('decision-actions').hidden = false;
@@ -1834,6 +1866,8 @@ async function dryRun() {
     try { score = localScore(state.seedObj, text, currentEra()); }
     catch (e) { setStatus(`this comment cannot compile: ${e.message}. Nothing was written.`, 'warn'); return; }
     setPreview(diffTable({ changes: changedSections(state.seedObj, score.seed) }));
+    clearSummary();
+    hideDecision();
     setStatus('dry run complete — nothing written.');
     logRound({ n: state.rounds.length + 1, directive: text, kind: 'dry run',
                approved: false, summary: changedSummary({ changes: changedSections(state.seedObj, score.seed) }),
@@ -1844,6 +1878,8 @@ async function dryRun() {
   const diff = await runJSON('muse_rehearse.dry-run', [currentSeedPath(), text, '--era', currentEra()]);
   if (!diff) return;
   setPreview(diffTable(diff));
+  clearSummary();
+  hideDecision();
   setStatus('dry run complete — nothing written.');
   logRound({ n: state.rounds.length + 1, directive: text, kind: 'dry run',
              approved: false, summary: changedSummary(diff), at: new Date().toISOString() });
@@ -1886,6 +1922,7 @@ async function scoreOnly() {
   }
   setPreview(scoreTable(score));
   showSummary(score, text);
+  hideDecision();
   setStatus('score complete — nothing written.');
   logRound({ n: state.rounds.length + 1, directive: text, kind: 'score',
              approved: false, summary: (score.summary || []).join('; ') || changedSummary(score),
@@ -1919,6 +1956,10 @@ async function listenOnly() {
   $('players').hidden = false;
   loadAudio('coach-audio', cand.wav);
   revokeUnusedBlobs();
+  clearSummary();
+  setPreview('');
+  hideDecision();
+  setFlow('listen');
   setStatus(`render complete — coached audio ready (${cand.tier}${cand.library ? ' · ' + cand.library : ''}) · ${cand.duration_sec}s · ${cand.notes} notes. Press Play base to compare.`);
   logRound({ n: state.rounds.length + 1, directive: text, kind: 'listen', approved: false,
              summary: `${cand.tier} · ${cand.duration_sec}s · ${cand.notes} notes`,
@@ -2127,11 +2168,32 @@ function continueCoaching() {
 
 function discard() {
   $('directive-input').value = '';
-  setPreview('');
-  $('coach-summary').hidden = true;
-  $('coach-summary').innerHTML = '';
-  $('decision').hidden = true;
+  resetRoundOutput();
+  setFlow(state.seed ? 'write' : 'seed');
   setStatus('discarded — nothing written.');
+}
+
+function clearSession() {
+  state.rounds.length = 0;
+  resetRoundOutput();
+  renderSession();
+  let persisted = true;
+  if (state.mode === 'hosted' && state.workKey) {
+    const doc = hostedDoc(state.workKey);
+    if ((doc.rounds && doc.rounds.length) || (doc.revisions && doc.revisions.length)) {
+      doc.rounds = [];
+      if (saveHostedDoc(state.workKey, doc)) state.hosted = doc;
+      else persisted = false;
+    }
+  }
+  updateSaveState();
+  if ($('directive-input').value.trim()) setFlow('render');
+  else setFlow(state.seed ? 'write' : 'seed');
+  setStatus(!persisted
+    ? 'session log cleared on this page, but this browser refused to store the change — saved rounds may return on reload. Nothing was written to git.'
+    : state.mode === 'hosted'
+      ? 'session log cleared — approved seed revisions stay saved in this browser. Nothing was written to git.'
+      : 'session log cleared — nothing written.');
 }
 
 function playBoth() {
@@ -2252,22 +2314,31 @@ function wireControls() {
     const file = $('work-select').value;
     state.work = state.works.find(w => w.file === file) || null;
     await loadWorkData();
+    clearDirectiveError();
+    resetRoundOutput();
     fillSeedPicker();
     updateScorePanel();
     renderSession();
     await renderStudy();
     setStatus(state.seed
       ? `opened ${workKeyOf(file)} — ${state.work.notes} notes, ${state.work.parts} parts. Comment on the seed when you are ready.`
-      : `opened ${workKeyOf(file)} — this work has no seed revisions yet, so there is nothing to coach.`);
+      : `opened ${workKeyOf(file)} — this work has no seed revisions yet, so there is nothing to coach. The score above is still readable.`);
   });
   $('seed-select').addEventListener('change', () => {
     const file = $('seed-select').value;
     state.seed = file ? { work_id: state.workKey, file } : null;
     state.seedObj = seedObjectFor(file);
     state.baseCache.clear();
+    clearDirectiveError();
+    resetRoundOutput();
     updateCoachingAvailability();
+    updateSeedBadge();
     updateScorePanel();
     renderStudy();
+    setFlow(file ? 'base' : 'seed');
+    if (file) {
+      setStatus(`seed revision changed to ${file} — the score caption is updated. Play its base or render a new comment.`);
+    }
   });
   $('era-select').addEventListener('change', () => {
     setStatus(`era budget: ${currentEra()} — bounds how far a comment may move tempo, dynamics and rubato.`);
@@ -2294,12 +2365,7 @@ function wireControls() {
   $('base-play-btn').addEventListener('click', playBase);
   $('compare-btn').addEventListener('click', playBoth);
 
-  $('clear-btn').addEventListener('click', () => {
-    state.rounds.length = 0;
-    state.lastRound = null;
-    renderSession();
-    setStatus('session log cleared — nothing written.');
-  });
+  $('clear-btn').addEventListener('click', clearSession);
 
   $('export-btn').addEventListener('click', () => {
     const blob = new Blob([JSON.stringify({
@@ -2343,9 +2409,9 @@ function applyMode() {
     ? 'Approve: saves this comment and its compiled revision in this browser, so a reload keeps it and the revision becomes the seed for the next round. Nothing is written to git.'
     : 'Approve (Commit): saves this comment and its compiled revision to the repository. This is the only button on this page that writes to the repo.');
   $('session-note').textContent = hosted
-    ? 'The log is kept in this browser and survives a reload; export it to keep a file. '
-      + 'Approve saves the comment and its revision in this browser too — nothing is '
-      + 'written to git.'
+    ? 'The session log lives in this page; approvals are saved in this browser with their '
+      + 'revisions and return after a reload. Export a JSON copy to keep the full log. '
+      + 'Nothing is written to git.'
     : 'The log lives in this page only; export it to keep a record. Approving a comment '
       + 'writes the directive file and revision to the repo; the log itself is never committed.';
   $('decision-note').textContent = decisionNoteText();
@@ -2378,6 +2444,9 @@ function applyMode() {
   $('score-btn').setAttribute('data-tip', hosted
     ? 'Score: compares the probes for the base and the coached seed — budget fit, assertions, coverage, the gate — computed in this browser. Writes nothing.'
     : 'Score: compares the probes for the base and the coached seed — budget fit, assertions, coverage, the gate. Writes nothing.');
+  $('clear-btn').setAttribute('data-tip', hosted
+    ? 'Clear session: clears the session log and this browser\'s saved round history. Approved seed revisions stay saved; export a JSON copy first if you want the log. Writes nothing to git.'
+    : 'Clear session: empties the session log on this page. Writes nothing; exported JSON is the only record kept.');
 }
 
 async function init() {

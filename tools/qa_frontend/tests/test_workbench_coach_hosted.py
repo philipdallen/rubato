@@ -991,3 +991,153 @@ def test_score_gate_fidelity_and_determinism_match_python(site, session):
     assert js["determinism"] == {
         "stable": py["determinism"]["stable"], "notes": py["determinism"]["notes"]}
     assert js["ok"] == report.ok
+
+
+# --- 18. switching work or seed must not leave an old round on screen ---
+
+def test_switching_to_a_score_only_work_clears_the_previous_round(site, session):
+    o = _open(session, site)
+    page = o.page
+    _render(page, DIRECTIVE)
+    assert page.locator("#coach-summary").is_visible()
+    assert page.locator("#players").is_visible()
+    assert page.locator("#decision").is_visible()
+
+    page.select_option("#work-select", "byrd/1-Kyrie.mid")
+    page.wait_for_function(
+        "document.getElementById('score-caption').textContent.includes('1-Kyrie')",
+        timeout=10000)
+    assert page.locator("#coach-summary").is_hidden()
+    assert page.locator("#players").is_hidden()
+    assert page.locator("#decision").is_hidden()
+    assert page.locator("#render-btn").is_disabled()
+    assert page.locator("#base-play-btn").is_disabled()
+    assert page.locator("#seed-select").input_value() == ""
+    assert page.get_attribute("#seed-badge", "class") == "tag"
+    assert page.locator("#seed-badge").inner_text() == "no seed revision"
+    assert page.evaluate(
+        "(document.querySelector('#flow-steps li[aria-current=\"step\"]') || {})"
+        ".dataset ? document.querySelector('#flow-steps li[aria-current=\"step\"]')"
+        ".dataset.step : null") == "seed"
+    status = page.locator("#coach-status").inner_text()
+    assert "no seed revisions" in status and "still readable" in status, status
+    assert not o.api_requests(), o.api_requests()
+    assert not o.errors, o.errors
+    o.close()
+
+
+def test_switching_seed_clears_the_old_round_and_updates_the_badge(site, session):
+    o = _open(session, site)
+    page = o.page
+    _render(page, DIRECTIVE)
+    page.click("#commit-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('approved')",
+        timeout=20000)
+    assert page.locator("#seed-badge").inner_text() == "saved in this browser"
+    assert page.locator("#coach-summary").is_visible()
+
+    page.select_option("#seed-select", "bwv227.1.v3.seed.yaml")
+    page.wait_for_timeout(100)
+    caption = page.locator("#score-caption").inner_text()
+    assert "seed bwv227.1.v3.seed.yaml" in caption, caption
+    assert "coaching bwv227.1.v3.seed.yaml" in page.locator("#base-note").inner_text()
+    assert page.locator("#seed-badge").inner_text() == "from the seed pack"
+    assert page.locator("#coach-summary").is_hidden()
+    assert page.locator("#players").is_hidden()
+    assert page.locator("#decision").is_hidden()
+    assert page.locator("#session-log .sess-row").count() == 1
+    assert page.evaluate(
+        "(document.querySelector('#flow-steps li[aria-current=\"step\"]') || {})"
+        ".dataset ? document.querySelector('#flow-steps li[aria-current=\"step\"]')"
+        ".dataset.step : null") == "base"
+    assert "seed revision changed" in page.locator("#coach-status").inner_text()
+    assert not o.api_requests(), o.api_requests()
+    assert not o.errors, o.errors
+    o.close()
+
+
+# --- 19. secondary actions must not leave the old decision actionable ---
+
+def test_listen_after_a_render_hides_the_stale_decision_and_summary(site, session):
+    o = _open(session, site)
+    page = o.page
+    _render(page, DIRECTIVE)
+    page.fill("#directive-input", SECOND)
+    page.click("#listen-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('render complete')",
+        timeout=120000)
+    assert page.locator("#coach-summary").is_hidden()
+    assert page.locator("#decision").is_hidden()
+    assert page.locator("#coach-preview").inner_text().strip() == ""
+    rows = page.locator("#session-log .sess-row")
+    assert rows.count() == 2 and "listen" in rows.nth(1).inner_text()
+    assert page.evaluate(
+        "(document.querySelector('#flow-steps li[aria-current=\"step\"]') || {})"
+        ".dataset ? document.querySelector('#flow-steps li[aria-current=\"step\"]')"
+        ".dataset.step : null") == "listen"
+    assert not o.api_requests(), o.api_requests()
+    assert not o.errors, o.errors
+    o.close()
+
+
+def test_dry_run_and_score_after_a_render_hide_the_stale_decision(site, session):
+    o = _open(session, site)
+    page = o.page
+    _render(page, DIRECTIVE)
+    page.fill("#directive-input", SECOND)
+    page.click("#dry-run-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('dry run complete')",
+        timeout=20000)
+    assert page.locator("#decision").is_hidden()
+    assert page.locator("#coach-summary").is_hidden()
+    preview = page.locator("#coach-preview").inner_text()
+    assert "params" in preview and "P4" in preview, preview[:200]
+
+    page.fill("#directive-input", SECOND)
+    page.click("#score-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('score complete')",
+        timeout=20000)
+    assert page.locator("#decision").is_hidden()
+    assert SECOND in page.locator("#coach-summary").inner_text()
+    assert not o.api_requests(), o.api_requests()
+    assert not o.errors, o.errors
+    o.close()
+
+
+# --- 20. clear session stays cleared and keeps the saved approval ---
+
+def test_clear_session_stays_cleared_after_reload_and_keeps_the_approval(site, session):
+    o = _open(session, site)
+    page = o.page
+    _render(page, DIRECTIVE)
+    page.click("#commit-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('approved')",
+        timeout=20000)
+    assert page.locator("#session-log .sess-row").count() == 1
+
+    page.click("#clear-btn")
+    page.wait_for_timeout(150)
+    assert page.locator("#session-log .sess-row").count() == 0
+    assert page.locator("#decision").is_hidden()
+    status = page.locator("#coach-status").inner_text()
+    assert "session log cleared" in status and "approved seed revisions stay saved" in status, status
+    stored = page.evaluate(f"JSON.parse(localStorage.getItem({STORAGE_KEY!r}))")
+    assert stored["rounds"] == []
+    assert len(stored["revisions"]) == 1
+
+    page.reload(wait_until="networkidle")
+    page.wait_for_function(
+        "!document.getElementById('render-btn').disabled", timeout=20000)
+    assert page.locator("#session-log .sess-row").count() == 0
+    assert page.input_value("#seed-select") == "bwv227.1.hosted.1.seed.yaml"
+    assert page.locator("#seed-badge").inner_text() == "saved in this browser"
+    save_state = page.locator("#save-state").inner_text()
+    assert "Approved: bwv227.1.hosted.1.seed.yaml" in save_state, save_state
+    assert not o.api_requests(), o.api_requests()
+    assert not o.errors, o.errors
+    o.close()

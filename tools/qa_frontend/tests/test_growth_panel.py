@@ -82,3 +82,43 @@ def test_growth_panel_zero_console_errors(server, session):
     assert session.console_errors == [], (
         f"console errors: {session.console_errors[:3]}"
     )
+
+
+def test_growth_rows_have_clear_spacing_at_320(server, session):
+    """At 320 px, growth trait names and verdicts must not collide."""
+    page = session.new_page()
+    page.set_viewport_size({"width": 320, "height": 900})
+    page.goto(server.url + "/workbench/detail.html", wait_until="networkidle")
+
+    result = page.evaluate("""() => {
+      const card = document.querySelector('.card.growth');
+      if (!card) return null;
+      const cr = card.getBoundingClientRect();
+      return {
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        card: {left: cr.left, right: cr.right},
+        rows: Array.from(card.querySelectorAll('.probe')).map(row => {
+          const spans = row.querySelectorAll(':scope > span');
+          const a = spans[0].getBoundingClientRect();
+          const b = spans[1].getBoundingClientRect();
+          const sameLine = b.top < a.bottom - 0.5;
+          return {
+            label: spans[0].textContent,
+            value: spans[1].textContent,
+            a: {left: a.left, right: a.right, top: a.top, bottom: a.bottom},
+            b: {left: b.left, right: b.right, top: b.top, bottom: b.bottom},
+            sameLine,
+            gap: sameLine ? b.left - a.right : b.top - a.bottom,
+          };
+        }),
+      };
+    }""")
+    page.close()
+
+    assert result, "growth card missing"
+    assert result["overflow"] <= 0, f"detail overflows at 320 px by {result['overflow']}px"
+    assert result["rows"], "growth card has no rows"
+    for row in result["rows"]:
+        assert row["a"]["left"] >= result["card"]["left"] - 0.5, row
+        assert row["b"]["right"] <= result["card"]["right"] + 0.5, row
+        assert row["gap"] >= 2, f"growth row cramped at 320 px: {row}"

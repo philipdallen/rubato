@@ -8,10 +8,11 @@ name: pages-workbench
 
 on:
   push:
-    branches: [main]
+    branches: [main, coach/console-loop]
     paths:
       - "docs/workbench/**"
       - "docs/explorer/img/**"
+      - "docs/audio/manifest.json"
       - ".github/workflows/pages-workbench.yml"
   workflow_dispatch:
 
@@ -26,7 +27,6 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -40,6 +40,8 @@ jobs:
           rm -rf _site/workbench/screenshots
           mkdir -p _site/explorer
           cp -R docs/explorer/img _site/explorer/img
+          mkdir -p _site/audio
+          cp docs/audio/manifest.json _site/audio/manifest.json
           python3 - <<'PY'
           from pathlib import Path
 
@@ -59,6 +61,8 @@ jobs:
                   text = text.replace(f'href="/workbench/{name}"', f'href="{name}"')
               text = text.replace('href="/index.html"', 'href="../"')
               text = text.replace("`/explorer/${", "`../explorer/${")
+              text = text.replace("'/audio/", "'../audio/")
+              text = text.replace('"/audio/', '"../audio/')
               head_extra = '<link rel="icon" href="data:,">'
               if page.name != "index.html":
                   head_extra += gate_tag
@@ -94,7 +98,6 @@ jobs:
 
   deploy:
     needs: build
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

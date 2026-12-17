@@ -305,6 +305,27 @@ def test_approve_saves_in_this_browser_and_survives_a_reload(site, session):
     o.close()
 
 
+def test_approve_updates_the_score_caption_without_a_reload(site, session):
+    o = _open(session, site)
+    page = o.page
+    _render(page, DIRECTIVE)
+    assert "seed bwv227.1.seed.yaml" in page.locator("#score-caption").inner_text()
+
+    page.click("#commit-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('approved')",
+        timeout=20000)
+
+    caption = page.locator("#score-caption").inner_text()
+    assert "seed bwv227.1.hosted.1.seed.yaml" in caption, caption
+    assert "seed bwv227.1.seed.yaml" not in caption, caption
+    assert page.input_value("#seed-select") == "bwv227.1.hosted.1.seed.yaml"
+    assert "coaching bwv227.1.hosted.1.seed.yaml" in page.locator("#base-note").inner_text()
+    assert not o.api_requests(), o.api_requests()
+    assert not o.errors, o.errors
+    o.close()
+
+
 # --- 6. continue coaching ---
 
 def test_continue_coaching_writes_nothing_and_a_second_comment_renders(site, session):

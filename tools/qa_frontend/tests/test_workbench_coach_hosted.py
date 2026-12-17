@@ -465,6 +465,13 @@ def test_every_control_has_a_real_tooltip_inside_the_viewport(site, session):
     page.wait_for_timeout(120)
     assert tip.is_visible(), f"tooltip did not appear on keyboard focus ({focused})"
     assert tip.inner_text().strip(), "tooltip empty on keyboard focus"
+    page.evaluate("document.getElementById('coach-audio').focus()")
+    page.wait_for_timeout(80)
+    assert tip.is_visible(), "audio focus did not show its tooltip"
+    assert tip.inner_text().strip() == page.get_attribute("#coach-audio", "data-tip")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(60)
+    assert not tip.is_visible(), "Escape did not hide the tooltip with an audio player focused"
     assert not o.errors, o.errors
     o.close()
 

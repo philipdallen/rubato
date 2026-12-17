@@ -1245,7 +1245,7 @@ function initTooltips() {
     if (el) show(el); else hide();
   });
   document.addEventListener('focusout', hide);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); }, true);
   window.addEventListener('scroll', () => {
     // Keyboard focus can scroll the page after focusin; keep the focused
     // control's tip pinned to it instead of hiding it on that scroll.

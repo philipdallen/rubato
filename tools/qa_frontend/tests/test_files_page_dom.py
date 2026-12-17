@@ -43,3 +43,16 @@ def test_click_renders_safe(site):
     text = pg.evaluate("document.querySelectorAll('main pre')[0].textContent")
     sess.close()
     assert "DOCTYPE html" in text or "Muse seed" in text
+
+
+def test_file_view_aria_label_keeps_the_full_filename(site):
+    sess, pg = page(f"{site.url}/workbench/files.html")
+    pg.wait_for_selector("#tree .file")
+    first = pg.locator("#tree .file").first
+    path = first.get_attribute("data-path")
+    expected = path[2:] if path.startswith("./") else path
+    first.click()
+    pg.wait_for_selector("main pre")
+    label = pg.get_attribute("main pre", "aria-label")
+    sess.close()
+    assert label == expected, f"aria-label dropped part of the path: {label!r}"

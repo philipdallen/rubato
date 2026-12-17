@@ -92,6 +92,18 @@ def test_coach_carries_shared_nav():
     assert "/workbench/coach.html" in m.group(0), "nav must link the coach page"
 
 
+def test_coach_loading_state_is_honest_and_actions_start_disabled():
+    src = _html()
+    assert "loading the score and seed revisions" in src
+    assert 'maxlength="500"' in src
+    for btn_id in ("base-play-btn", "render-btn", "dry-run-btn", "score-btn",
+                   "listen-btn", "commit-btn"):
+        tag = re.search(rf'<button id="{btn_id}"[^>]*>', src, re.S)
+        assert tag, f"missing button #{btn_id}"
+        assert re.search(r"\bdisabled\b", tag.group(0)), (
+            f"#{btn_id} is enabled before the data loads")
+
+
 # --- DOM tier ---
 
 @pytest.fixture(scope="module")

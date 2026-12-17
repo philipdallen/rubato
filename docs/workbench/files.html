@@ -71,13 +71,20 @@ async function showTree(dir, target) {
 }
 async function view(path) {
   const r = await fetch(path);
-  const text = await r.text();
   const view = document.getElementById('view');
-  const ext = path.split('.').pop();
-  const cls = { md: 'language-markdown', py: 'language-python', yaml: 'language-yaml', yml: 'language-yaml', json: 'language-json', sh: 'language-bash' }[ext] || '';
-  view.innerHTML = `<pre class="view" aria-label="${path.slice(3)}">${escapeHtml(text)}</pre>`;
+  const label = path.replace(/^\.\//, '');
+  if (!r.ok) {
+    view.innerHTML = `<p class="note">could not read ${escapeHtml(label)} — the server answered ${r.status}.</p>`;
+    return;
+  }
+  const text = await r.text();
+  view.innerHTML = `<pre class="view" aria-label="${escapeHtml(label)}">${escapeHtml(text)}</pre>`;
 }
-function escapeHtml(s) { return s.replace(/[&<]/g, c => ({'&':'&amp;','<':'&lt;'}[c])); }
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
+    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+  }[c]));
+}
 document.addEventListener('DOMContentLoaded', () => showTree('./', document.getElementById('tree')));
 </script>
 </body>

@@ -1,13 +1,14 @@
 # Publishes only the static Coaching workbench and its offline data pack to
 # GitHub Pages: https://philipdallen.github.io/rubato/workbench/coach.html
-# No secret is needed; Pages uses the workflow's OIDC token. The same workflow
-# runs from main after PR #509 merges.
+# Only main publishes: pushes to other branches and manual dispatches from
+# other refs are skipped. No secret is needed; Pages uses the workflow's OIDC
+# token.
 
 name: pages-workbench
 
 on:
   push:
-    branches: [main, coach/console-loop]
+    branches: [main]
     paths:
       - "docs/workbench/**"
       - "docs/explorer/img/**"
@@ -25,6 +26,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -92,6 +94,7 @@ jobs:
 
   deploy:
     needs: build
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

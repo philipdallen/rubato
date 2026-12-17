@@ -937,10 +937,14 @@ const CoachEngine = (function () {
     return map;
   }
 
-  function ticksToSec(tick, tempoMap, ppq) {
-    let sec = 0, lastTick = 0, lastBpm = 120;
-    const sorted = (tempoMap && tempoMap.length ? tempoMap : [[0, 120000]])
+  function sortedTempoMap(tempoMap) {
+    return (tempoMap && tempoMap.length ? tempoMap : [[0, 120000]])
       .slice().sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
+  }
+
+  // The tempo map is sorted once per render and reused for every note.
+  function ticksToSecSorted(tick, sorted, ppq) {
+    let sec = 0, lastTick = 0, lastBpm = 120;
     for (const [mtick, mbpm] of sorted) {
       const bpm = mbpm / 1000.0;
       if (tick <= mtick) break;
@@ -949,6 +953,10 @@ const CoachEngine = (function () {
     }
     sec += (tick - lastTick) * 60.0 / (lastBpm * ppq);
     return sec;
+  }
+
+  function ticksToSec(tick, tempoMap, ppq) {
+    return ticksToSecSorted(tick, sortedTempoMap(tempoMap), ppq);
   }
 
   function midiToFreq(pitch) { return 440.0 * Math.pow(2, (pitch - 69) / 12.0); }
@@ -969,55 +977,53 @@ const CoachEngine = (function () {
       }
     }
     const tempoMap = tempoMapFor(seed, work, notes);
+    const sortedTempo = sortedTempoMap(tempoMap);
     const ppq = work.ppq || 480;
 
-    let maxEnd = 0;
-    for (const n of notes) {
-      maxEnd = Math.max(maxEnd, ticksToSec(n.onset + n.duration, tempoMap, ppq));
-    }
-    maxEnd += 0.5;
+    let maxTick = 0;
+    for (const n of notes) maxTick = Math.max(maxTick, n.onset + n.duration);
+    const maxEnd = ticksToSecSorted(maxTick, sortedTempo, ppq) + 0.5;
     const buf = new Float64Array(Math.trunc(maxEnd * SR));
 
     for (const n of notes) {
       const gain = gains[n.part] === undefined ? 1.0 : gains[n.part];
-      const onsetSec0 = ticksToSec(n.onset, tempoMap, ppq);
-      const durSec = ticksToSec(n.onset + n.duration, tempoMap, ppq) - onsetSec0;
+      const onsetSec0 = ticksToSecSorted(n.onset, sortedTempo, ppq);
+      const durSec = ticksToSecSorted(n.onset + n.duration, sortedTempo, ppq) - onsetSec0;
       const onsetSec = onsetSec0 + n.offset / 1000.0;
-      let len = Math.max(1, Math.trunc(durSec * SR));
+      const len = Math.max(1, Math.trunc(durSec * SR));
       const a = Math.min(0.01, len * 0.2 / SR);
       const d = Math.min(0.05, len * 0.2 / SR);
-      const env = new Float64Array(len).fill(1.0);
-      if (a > 0) {
-        const k = Math.trunc(a * SR);
-        for (let i = 0; i < k; i++) env[i] = k > 1 ? i / (k - 1) : 0;
-      }
-      if (d > 0 && Math.trunc(d * SR) < len) {
-        const k = Math.trunc(d * SR);
-        const start = len - k;
-        for (let j = 0; j < k; j++) env[start + j] *= k > 1 ? 1 - j / (k - 1) : 1;
-      }
+      const attack = a > 0 ? Math.trunc(a * SR) : 0;
+      const decay = d > 0 && Math.trunc(d * SR) < len ? Math.trunc(d * SR) : 0;
+      const decayStart = len - decay;
       const amp = (n.velocity / 127.0) * 0.25 * gain;
       const freq = midiToFreq(n.pitch);
-      const note = new Float64Array(len);
-      for (let i = 0; i < len; i++) {
-        const t = i / SR;
-        note[i] = Math.sin(2 * Math.PI * freq * t) * env[i] * amp;
-      }
+      const cycle = 2 * Math.PI * freq;
       let i0 = Math.trunc(onsetSec * SR);
-      let nb = note;
-      let i1 = Math.min(buf.length, i0 + nb.length);
-      if (i0 < 0) { nb = nb.slice(-i0); i0 = 0; }
+      let src = 0;
+      const i1 = Math.min(buf.length, i0 + len);
+      if (i0 < 0) { src = -i0; i0 = 0; }
       if (i1 <= i0) continue;
-      for (let i = i0; i < i1; i++) buf[i] += nb[i - i0];
+      for (let i = i0; i < i1; i++) {
+        const j = src + (i - i0);
+        let env = 1.0;
+        if (attack > 0 && j < attack) env = attack > 1 ? j / (attack - 1) : 0;
+        if (decay > 0 && j >= decayStart) {
+          const k = j - decayStart;
+          env *= decay > 1 ? 1 - k / (decay - 1) : 1;
+        }
+        const t = j / SR;
+        buf[i] += Math.sin(cycle * t) * env * amp;
+      }
     }
 
     let peak = 0;
     for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i]));
-    if (peak > 1.0) for (let i = 0; i < buf.length; i++) buf[i] /= peak;
 
     const samples = new Int16Array(buf.length);
     for (let i = 0; i < buf.length; i++) {
-      const v = Math.trunc(buf[i] * 32767.0);
+      const x = peak > 1.0 ? buf[i] / peak : buf[i];
+      const v = Math.trunc(x * 32767.0);
       samples[i] = v > 32767 ? 32767 : (v < -32768 ? -32768 : v);
     }
     return {
@@ -1047,7 +1053,11 @@ const CoachEngine = (function () {
     view.setUint16(34, 16, true);
     ascii(36, 'data');
     view.setUint32(40, dataBytes, true);
-    for (let i = 0; i < samples.length; i++) view.setInt16(44 + i * 2, samples[i], true);
+    if (new Uint8Array(new Uint16Array([1]).buffer)[0] === 1) {
+      new Int16Array(out.buffer, 44, samples.length).set(samples);
+    } else {
+      for (let i = 0; i < samples.length; i++) view.setInt16(44 + i * 2, samples[i], true);
+    }
     return out;
   }
 
@@ -1094,6 +1104,8 @@ const state = {
   works: [],
   seeds: [],
   seedByWork: new Map(),
+  packCache: new Map(),  // workKey -> { score, revisions } (static data pack)
+  directivesCache: new Map(), // workKey -> Promise of the directives JSON
   work: null,
   seed: null,
   rounds: [],           // the session log, in order
@@ -1431,23 +1443,44 @@ function updateCoachingAvailability() {
   }
 }
 
+function loadDirectives(workId) {
+  if (!workId) return Promise.resolve(null);
+  if (state.directivesCache.has(workId)) return state.directivesCache.get(workId);
+  const pending = loadJSON(`data/seeds/${workId}.directives.json`);
+  state.directivesCache.set(workId, pending);
+  return pending;
+}
+
 async function loadWorkData() {
-  state.workKey = state.work ? workKeyOf(state.work.file) : '';
+  const workKey = state.work ? workKeyOf(state.work.file) : '';
+  state.workKey = workKey;
   state.score = null;
   state.revisions = [];
   state.baseCache.clear();
-  state.hosted = state.workKey ? hostedDoc(state.workKey) : { revisions: [], rounds: [] };
-  if (!state.workKey) return;
-  if (state.scoreIndex.includes(state.workKey)) {
-    const [scoreDoc, seedsDoc] = await Promise.all([
-      loadJSON(`data/scores/${state.workKey}.score.json`),
-      loadJSON(`data/seeds/${state.workKey}.seeds.json`),
-    ]);
-    state.score = scoreDoc && Array.isArray(scoreDoc.parts) ? scoreDoc : null;
-    if (seedsDoc && Array.isArray(seedsDoc.revisions)) state.revisions = seedsDoc.revisions;
+  state.hosted = workKey ? hostedDoc(workKey) : { revisions: [], rounds: [] };
+  if (!workKey) return;
+  if (state.scoreIndex.includes(workKey)) {
+    let pack = state.packCache.get(workKey);
+    if (!pack) {
+      // Start the study-log fetch with the pack fetches so they share one
+      // network round trip; renderStudy awaits the same in-flight promise.
+      loadDirectives(workKey);
+      const [scoreDoc, seedsDoc] = await Promise.all([
+        loadJSON(`data/scores/${workKey}.score.json`),
+        loadJSON(`data/seeds/${workKey}.seeds.json`),
+      ]);
+      pack = {
+        score: scoreDoc && Array.isArray(scoreDoc.parts) ? scoreDoc : null,
+        revisions: seedsDoc && Array.isArray(seedsDoc.revisions) ? seedsDoc.revisions : [],
+      };
+      state.packCache.set(workKey, pack);
+    }
+    if (state.workKey !== workKey) return;
+    state.score = pack.score;
+    if (pack.revisions.length) state.revisions = pack.revisions;
   }
   if (!state.revisions.length) {
-    state.revisions = (state.seedByWork.get(state.workKey) || []).map(e => ({ file: e.file }));
+    state.revisions = (state.seedByWork.get(workKey) || []).map(e => ({ file: e.file }));
   }
   if (state.mode === 'hosted') state.rounds = (state.hosted.rounds || []).slice();
 }
@@ -1479,7 +1512,8 @@ function updateScorePanel() {
     img.alt = `Piano roll of ${w.title} (${key}): ${w.parts} parts, ${w.notes} notes`;
     fallback.hidden = true;
     img.hidden = false;
-    img.src = `/explorer/${w.piano_roll}`;
+    const src = `/explorer/${w.piano_roll}`;
+    if (img.getAttribute('src') !== src) img.src = src;
   } else {
     img.hidden = true;
     img.removeAttribute('src');
@@ -1784,7 +1818,7 @@ function changedSummary(payload) {
 async function renderStudy() {
   const el = $('study-log');
   if (!state.seed) { el.innerHTML = '<p class="note">pick a seeded work first</p>'; return; }
-  const d = await loadJSON(`data/seeds/${state.seed.work_id}.directives.json`);
+  const d = await loadDirectives(state.seed.work_id);
   const rows = ((d && d.directives) || []).map(x => `
     <div class="probe"><span>${esc(x.slug)}</span>
       <span class="tag ${x.lineage === 'verified' ? 'ok' : ''}">${esc(x.lineage)}</span></div>
@@ -2624,6 +2658,8 @@ async function init() {
     setStatus('the work index could not be loaded — the score panel stays empty.', 'warn');
   }
   fillWorkPicker();
+  // Start the piano-roll image with the data pack fetches.
+  updateScorePanel();
   await loadWorkData();
   fillSeedPicker();
   updateScorePanel();

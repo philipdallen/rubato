@@ -114,6 +114,25 @@ def test_workbench_missing_probes_shows_fallback(server, session):
     assert "no probe artifact" in text.lower() or "load error" in text.lower()
 
 
+def test_detail_page_fetches_shared_artifacts_once_and_in_parallel(server, session):
+    """The detail page must not serialise its data-pack fetches or repeat them."""
+    page = session.new_page()
+    requests = []
+    page.on("request", lambda r: requests.append(r.url))
+    page.goto(server.url + "/workbench/detail.html", wait_until="networkidle")
+    directives = [u for u in requests if u.endswith("/bwv227.1.directives.json")]
+    assert len(directives) == 1, f"directives fetched {len(directives)} times"
+    assert not any(u.endswith("/data/works.json") for u in requests), (
+        "the detail page fetched data/works.json without using it")
+    spans = page.evaluate("""() => performance.getEntriesByType('resource')
+      .filter(r => /\\/data\\//.test(r.name) || /\\/audio\\//.test(r.name))
+      .map(r => [r.name.split('/').pop(), r.startTime, r.responseEnd])""")
+    assert len(spans) == 12, f"expected 12 data/audio fetches, got {len(spans)}: {spans}"
+    overlaps = any(a[1] < b[2] and b[1] < a[2]
+                   for i, a in enumerate(spans) for b in spans[i + 1:])
+    assert overlaps, f"data-pack fetches ran one after another: {spans}"
+
+
 def test_seed_index_has_entries(server):
     import json as _json
     import urllib.request

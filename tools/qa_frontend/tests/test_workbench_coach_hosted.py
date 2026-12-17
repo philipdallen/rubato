@@ -1395,3 +1395,106 @@ def test_speak_stays_disabled_after_a_render_when_speech_is_unsupported(site, se
     assert page.get_attribute("#speak-btn", "aria-disabled") == "true"
     assert not o.errors, o.errors
     o.close()
+
+
+# --- 25. latency budget for the hosted page's own browser work ---
+
+def test_coach_render_and_first_audio_stay_within_the_latency_budget(site, session):
+    """Clear limits on the browser-side work that sets the response time.
+
+    Limits (headless Chromium against the local static host):
+      * renderSeed median under 200 ms, worst under 300 ms (one 46 s take)
+      * localScore under 50 ms (compile + two probe passes)
+      * Listen click to status under 1000 ms
+      * Listen click to first audio under 1500 ms
+    A per-note sort or a second full synthesis trips these limits.
+    """
+    o = _open(session, site)
+    page = o.page
+    timing = page.evaluate("""() => {
+      const seed = state.seedObj, work = state.score;
+      const runs = [];
+      for (let i = 0; i < 3; i++) {
+        const a = performance.now();
+        CoachEngine.renderSeed(seed, work);
+        runs.push(performance.now() - a);
+      }
+      runs.sort((a, b) => a - b);
+      const a = performance.now();
+      localScore(seed, 'phrase: quieter at bar 8', 'baroque');
+      return { render_median: runs[1], render_max: runs[2],
+               score_ms: performance.now() - a };
+    }""")
+    assert timing["render_median"] < 200, (
+        f"renderSeed median {timing['render_median']:.0f} ms exceeds 200 ms")
+    assert timing["render_max"] < 300, (
+        f"renderSeed worst {timing['render_max']:.0f} ms exceeds 300 ms")
+    assert timing["score_ms"] < 50, (
+        f"localScore {timing['score_ms']:.0f} ms exceeds 50 ms")
+
+    page.fill("#directive-input", DIRECTIVE)
+    page.evaluate("""() => {
+      window.__lat = { click: null, playing: null, status: null };
+      document.addEventListener('click', e => {
+        if (e.target && e.target.id === 'listen-btn') {
+          window.__lat.click = performance.now();
+        }
+      }, { capture: true, once: true });
+      const audio = document.getElementById('coach-audio');
+      audio.addEventListener('playing', () => {
+        if (window.__lat.playing === null) window.__lat.playing = performance.now();
+      });
+      const status = document.getElementById('coach-status');
+      new MutationObserver(() => {
+        if (window.__lat.status === null
+            && status.textContent.includes('render complete')) {
+          window.__lat.status = performance.now();
+        }
+      }).observe(status, { childList: true, subtree: true, characterData: true });
+    }""")
+    page.click("#listen-btn")
+    page.wait_for_function(
+        "window.__lat.playing !== null", timeout=15000)
+    lat = page.evaluate("window.__lat")
+    status_ms = lat["status"] - lat["click"]
+    playing_ms = lat["playing"] - lat["click"]
+    assert status_ms < 1000, f"Listen took {status_ms:.0f} ms to finish rendering"
+    assert playing_ms < 1500, f"Listen took {playing_ms:.0f} ms until first audio"
+    assert not o.errors, o.errors
+    o.close()
+
+
+def test_coach_load_and_seed_switch_do_not_refetch_the_work_pack(site, session):
+    """Initial load under 1.5 s; switching seed revision makes no data request."""
+    ctx = session.browser.new_context()
+    page = ctx.new_page()
+    requests = []
+    page.on("request", lambda r: requests.append(r.url))
+    page.add_init_script("""(() => {
+      window.__usableAt = null;
+      const tick = () => {
+        const b = document.getElementById('render-btn');
+        const img = document.getElementById('score-image');
+        const ws = document.getElementById('work-select');
+        if (window.__usableAt === null && b && !b.disabled && img
+            && img.naturalWidth > 0 && ws && ws.options.length > 0) {
+          window.__usableAt = performance.now();
+          return;
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    })();""")
+    page.goto(site.url + PAGE, wait_until="domcontentloaded")
+    page.wait_for_function("window.__usableAt !== null", timeout=20000)
+    load_ms = page.evaluate("window.__usableAt")
+    assert load_ms < 1500, f"Coach took {load_ms:.0f} ms to become usable"
+
+    directives = [u for u in requests if u.endswith("/bwv227.1.directives.json")]
+    assert len(directives) == 1, f"initial load fetched directives {len(directives)} times"
+    before = len(requests)
+    page.select_option("#seed-select", "bwv227.1.v2.seed.yaml")
+    page.wait_for_timeout(250)
+    assert len(requests) == before, (
+        f"switching seed revision refetched: {requests[before:]}")
+    ctx.close()

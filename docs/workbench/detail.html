@@ -340,10 +340,12 @@ async function loadGrowth(workId) {
 }
 
 async function main() {
-  const works = await loadJSON('data/works.json');
   const container = document.getElementById('works');
-  const seedIndex = await loadJSON('data/seeds/index.json') || { seeds: [] };
-  const audio = await loadJSON('/audio/manifest.json');
+  const [seedIndexDoc, audio] = await Promise.all([
+    loadJSON('data/seeds/index.json'),
+    loadJSON('/audio/manifest.json'),
+  ]);
+  const seedIndex = seedIndexDoc || { seeds: [] };
 
   // era filter + refresh controls
   const controls = document.createElement('div');
@@ -381,26 +383,44 @@ function slug(s) { return String(s).replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-
     container.innerHTML = '';
     const jumps = [];
     const seenWork = new Set();
-    // Growth is a per-work artifact (one compare), not per revision; cache it
-    // so the card renders once, under the first revision of each work (#389).
-    const growthByWork = {};
-    for (let i =  0; i < idx.seeds.length; i++) { const entry = idx.seeds[i]; const label = revisionLabel(entry.file); const open = (i === 0 ? " open" : "");
+    const entries = idx.seeds || [];
+    // Fetch every per-work artifact once and every revision's artifacts in
+    // parallel: one network round of requests instead of a serial chain.
+    const workIds = [...new Set(entries.map(e => e.work_id))];
+    const sharedTasks = workIds.map(async (workId) => {
+      const [growth, directives] = await Promise.all([
+        loadSafe(loadGrowth, workId),
+        loadSafe(loadJSON, `data/seeds/${workId}.directives.json`),
+      ]);
+      return [workId, { growth, directives }];
+    });
+    const revisionTasks = entries.map(async (entry) => {
+      const [seedText, probes] = await Promise.all([
+        loadSafe(loadText, `data/seeds/${entry.file}`),
+        loadSafe(loadJSON, `data/seeds/${entry.probes}`),
+      ]);
+      return { entry, seedText, probes };
+    });
+    const [sharedList, loaded] = await Promise.all([
+      Promise.all(sharedTasks),
+      Promise.all(revisionTasks),
+    ]);
+    const sharedByWork = Object.fromEntries(sharedList);
+    for (let i = 0; i < loaded.length; i++) {
+      const { entry, seedText, probes } = loaded[i];
+      const label = revisionLabel(entry.file); const open = (i === 0 ? " open" : "");
       // Per-revision anchor id (issue #304); the jump links target these.
       // Sanitized: a work_id carries a dot (bwv227.1), and a dot in an id
       // cannot be reached by a plain CSS selector without escaping.
       const anchorId = `rev-${slug(entry.work_id)}-${label}`;
       jumps.push({ id: anchorId, label: `${entry.work_id} ${label}` });
-      const seedText = await loadSafe(loadText, `data/seeds/${entry.file}`);
       const seed = seedText ? parseSeedYaml(seedText) : null;
-      const probes = await loadSafe(loadJSON, `data/seeds/${entry.probes}`);
-      // Load per work, render on the first revision only (see growthByWork).
-      if (!(entry.work_id in growthByWork)) {
-        growthByWork[entry.work_id] = await loadSafe(loadGrowth, entry.work_id);
-      }
+      const shared = sharedByWork[entry.work_id] || {};
+      // Growth is per work; render it once, under the first revision (#389).
       const firstOfWork = !seenWork.has(entry.work_id);
-      const growth = firstOfWork ? growthByWork[entry.work_id] : null;
+      const growth = firstOfWork ? shared.growth : null;
       const audioCard = firstOfWork ? audioPanel(entry.work_id, audio) : '';
-      const directives = await loadSafe(loadJSON, `data/seeds/${entry.work_id}.directives.json`);
+      const directives = shared.directives;
       const div = document.createElement('div');
       div.className = 'work';
       // Work-level anchor for the corpus tree's `#<file-id>` deep links
@@ -417,7 +437,7 @@ function slug(s) { return String(s).replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-
       wireRehearsePane(div);
     }
     renderJumps(jumps);
-    if (!idx.seeds.length) {
+    if (!entries.length) {
       container.innerHTML += '<p>No seeds committed yet. The loop: edit → validate → mockup → probe (docs/seed-iteration.md).</p>';
     }
   }

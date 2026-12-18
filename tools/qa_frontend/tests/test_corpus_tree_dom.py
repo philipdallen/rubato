@@ -78,9 +78,7 @@ def test_links_to_detail_route(site):
 def test_every_row_anchor_exists_on_the_detail_page(site):
     """The deep-link contract, executed: each seeded row's anchor must exist
     on the rendered detail page (fetched live, JS included)."""
-    sess = PageSession()
-    pg = sess.new_page()
-    pg.goto(f"{site.url}/index.html")
+    sess, pg = page(f"{site.url}/index.html")
     hrefs = pg.evaluate("""
       [...document.querySelectorAll('ul.files li a')].map(a => a.getAttribute('href'))
     """)

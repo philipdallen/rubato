@@ -55,6 +55,7 @@ class TestManifest:
         path = write_manifest([r], out_dir=str(tmp_path))
         doc = json.loads(open(path).read())
         assert doc["format"] == "muse-audio-manifest-v1"
+        assert doc["published"] == []
         entry = doc["works"]["bwv227.1"]["v2"]
         assert entry["file"] == "bwv227.1.v2.wav"
         assert entry["origin"] == "stand-in"
@@ -67,6 +68,13 @@ class TestManifest:
         path = write_manifest([a, b], out_dir=str(tmp_path))
         doc = json.loads(open(path).read())
         assert set(doc["works"]["bwv227.1"]) == {"v1", "v2"}
+
+    def test_published_list_records_only_files_passed_in(self, tmp_path):
+        r = render_revision(WORK, SEED_V2, "v2", out_dir=str(tmp_path))
+        path = write_manifest([r], out_dir=str(tmp_path),
+                              published=[r.wav, r.wav])
+        doc = json.loads(open(path).read())
+        assert doc["published"] == ["bwv227.1.v2.wav"]
 
 
 class TestSchemaDictConversion:

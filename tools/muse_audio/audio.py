@@ -273,8 +273,13 @@ def render_revision(work_path, seed_path, label, out_dir=AUDIO_DIR,
                         notes=meta["notes"], sha256=digest)
 
 
-def write_manifest(results, out_dir=AUDIO_DIR):
-    """Write docs/audio/manifest.json — the page's audio index."""
+def write_manifest(results, out_dir=AUDIO_DIR, published=()):
+    """Write docs/audio/manifest.json — the page's audio index.
+
+    `published` names the WAVs served with the site. Pages copies only the
+    manifest, and rendered WAVs stay session-local, so it is empty by
+    default; the page requests only files on this list.
+    """
     works = {}
     for r in results:
         works.setdefault(r.work_id, {})[r.label] = {
@@ -284,7 +289,8 @@ def write_manifest(results, out_dir=AUDIO_DIR):
         }
     path = os.path.join(out_dir, MANIFEST_NAME)
     with open(path, "w") as fh:
-        json.dump({"format": "muse-audio-manifest-v1", "works": works},
+        json.dump({"format": "muse-audio-manifest-v1",
+                   "published": sorted(set(published)), "works": works},
                   fh, indent=1, sort_keys=True)
         fh.write("\n")
     return path

@@ -201,9 +201,11 @@ function probePanel(probes, workId) {
 }
 
 // Audio WAVs are session-local (docs/audio/README.md): the manifest lists
-// rendered files, but Pages publishes only the manifest. Probe each file
-// before rendering a player so the page never shows a dead <audio> control;
-// missing files get the existing fallback note instead.
+// rendered files, but Pages publishes only the manifest. Its `published`
+// list names the WAVs actually served with the site, so never request an
+// unpublished file: show the fallback note instead. Files marked published
+// are still probed first so a missing file gets the fallback note instead of
+// a dead <audio> control.
 const AUDIO_NOTE = 'audio file not available on this page — rendered audio is session-local; generate it locally with tools/muse_audio (see docs/audio/README.md)';
 const WORK_AUDIO_NOTE = 'no audio file for this work is on this page — rendered audio is session-local; generate it locally with tools/muse_play';
 
@@ -258,9 +260,11 @@ function audioExists(src) {
 
 async function audioPanel(workId, audio) {
   const revs = audio && audio.works && audio.works[workId];
+  const published = new Set((audio && audio.published) || []);
   if (!revs) {
-    const src = "/audio/" + workId + ".wav";
-    const ok = await audioExists(src);
+    const file = workId + ".wav";
+    const src = "/audio/" + file;
+    const ok = published.has(file) ? await audioExists(src) : false;
     const player = ok
       ? `<audio controls preload="none" src="${src}"
         onerror="this.parentElement.querySelector('.audio-note').textContent='${WORK_AUDIO_NOTE}'"></audio>`
@@ -269,7 +273,8 @@ async function audioPanel(workId, audio) {
     return `<div class="card"><h3>Audio</h3>${player}<p class="audio-note">${note}</p></div>`;
   }
   const entries = Object.entries(revs);
-  const present = await Promise.all(entries.map(([, info]) => audioExists("/audio/" + info.file)));
+  const present = await Promise.all(entries.map(([, info]) =>
+    published.has(info.file) ? audioExists("/audio/" + info.file) : false));
   const players = entries.map(([label, info], i) => {
     const src = "/audio/" + info.file;
     const player = present[i]

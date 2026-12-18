@@ -105,6 +105,31 @@ def test_no_new_surface_has_zero_overflow_silently(server, session):
     page.close()
 
 
+def test_files_viewer_gets_full_width_at_phone_width(server, session):
+    """files.html: at phone width the fixed 240px tree column must not
+    squeeze the viewer pane; tree and viewer stack and the viewer spans
+    the screen."""
+    page = session.new_page()
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(server.url + "/workbench/files.html", wait_until="networkidle")
+    page.wait_for_selector("#tree .file")
+    geo = page.evaluate("""() => {
+      const rect = s => { const b = document.querySelector(s).getBoundingClientRect();
+        return {top: b.top, bottom: b.bottom, left: b.left, right: b.right, width: b.width}; };
+      return {tree: rect('nav.tree'), main: rect('main'), viewport: innerWidth};
+    }""")
+    assert geo["main"]["width"] >= geo["viewport"] - 2, geo
+    assert geo["tree"]["bottom"] <= geo["main"]["top"] + 1, geo
+    # the list and the viewer both work: clicking a file shows its source
+    page.locator("#tree .file").first.click()
+    page.wait_for_selector("main pre")
+    assert page.evaluate("document.querySelector('main pre').textContent.length") > 0
+    assert page.evaluate(
+        "document.documentElement.scrollWidth - document.documentElement.clientWidth"
+    ) <= 0
+    page.close()
+
+
 def test_offender_reporting_names_the_cause(server, session):
     """When a page does overflow, the helper must name the element — the #309
     diagnosis had to enumerate offenders by hand."""

@@ -999,21 +999,52 @@ const CoachEngine = (function () {
       const amp = (n.velocity / 127.0) * 0.25 * gain;
       const freq = midiToFreq(n.pitch);
       const cycle = 2 * Math.PI * freq;
+      const omega = cycle / SR;
+      const stepSin = Math.sin(omega);
+      const stepCos = Math.cos(omega);
       let i0 = Math.trunc(onsetSec * SR);
       let src = 0;
       const i1 = Math.min(buf.length, i0 + len);
       if (i0 < 0) { src = -i0; i0 = 0; }
       if (i1 <= i0) continue;
-      for (let i = i0; i < i1; i++) {
-        const j = src + (i - i0);
-        let env = 1.0;
-        if (attack > 0 && j < attack) env = attack > 1 ? j / (attack - 1) : 0;
-        if (decay > 0 && j >= decayStart) {
-          const k = j - decayStart;
-          env *= decay > 1 ? 1 - k / (decay - 1) : 1;
+      const jEnd = src + (i1 - i0);
+      let j = src;
+      let sinJ = Math.sin(j * omega);
+      let cosJ = Math.cos(j * omega);
+      // Attack, sustain and decay never overlap for a note, so split the
+      // sample loop into three branch-free spans. A fixed-frequency sine
+      // rotation replaces Math.sin per sample; the samples stay identical.
+      if (attack > 0 && j < attack) {
+        const aEnd = Math.min(jEnd, attack);
+        const aDen = attack - 1;
+        for (let i = i0; j < aEnd; j++, i++) {
+          const env = attack > 1 ? j / aDen : 0;
+          buf[i] += sinJ * env * amp;
+          const nextSin = sinJ * stepCos + cosJ * stepSin;
+          cosJ = cosJ * stepCos - sinJ * stepSin;
+          sinJ = nextSin;
         }
-        const t = j / SR;
-        buf[i] += Math.sin(cycle * t) * env * amp;
+      }
+      const dStart = decay > 0 ? decayStart : jEnd;
+      const mEnd = Math.min(jEnd, dStart);
+      if (j < mEnd) {
+        for (let i = i0 + (j - src); j < mEnd; j++, i++) {
+          buf[i] += sinJ * amp;
+          const nextSin = sinJ * stepCos + cosJ * stepSin;
+          cosJ = cosJ * stepCos - sinJ * stepSin;
+          sinJ = nextSin;
+        }
+      }
+      if (j < jEnd) {
+        const dDen = decay - 1;
+        for (let i = i0 + (j - src); j < jEnd; j++, i++) {
+          const k = j - decayStart;
+          const env = decay > 1 ? 1 - k / dDen : 1;
+          buf[i] += sinJ * env * amp;
+          const nextSin = sinJ * stepCos + cosJ * stepSin;
+          cosJ = cosJ * stepCos - sinJ * stepSin;
+          sinJ = nextSin;
+        }
       }
     }
 

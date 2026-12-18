@@ -52,6 +52,8 @@ GOLDEN_NAME = {
     "schubert-d810": "schubert_d810.json",
     "beethoven-sym5-mov1": "beethoven_sym5_mov1.json",
     "beethoven-sym9": "beethoven_sym9.json",
+    "clinton-st": "allen_clinton-st.json",
+    "clinton-st-mid": "allen_clinton-st-mid.json",
 }
 
 

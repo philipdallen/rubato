@@ -71,7 +71,15 @@ def test_piano_roll_image_resolves(server, session):
     page.locator(".work-row").first.click()
     img = page.locator(".detail img").first
     assert img.count() == 1
-    width = img.evaluate("el => el.naturalWidth")
+    # show() inserts the <img> via innerHTML, so its fetch/decode is async.
+    # Wait for the load (or error) event before reading naturalWidth;
+    # reading it straight after the click races a slow image fetch.
+    width = img.evaluate("""el => el.complete
+        ? el.naturalWidth
+        : new Promise(res => {
+            el.addEventListener('load', () => res(el.naturalWidth), {once: true});
+            el.addEventListener('error', () => res(0), {once: true});
+        })""")
     assert width and width > 0, "piano-roll image failed to load"
 
 

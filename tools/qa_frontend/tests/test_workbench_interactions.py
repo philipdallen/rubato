@@ -93,34 +93,43 @@ def test_budget_detail_expands(server, session):
     assert "budget" in detail.first.inner_text()
 
 
-def test_audio_element_present_per_work(server, session):
+def test_no_dead_audio_players_when_wavs_are_not_published(server, session):
+    """The manifest lists session-local WAVs that Pages does not publish.
+    The page must not render dead <audio> controls: each missing revision
+    shows the existing fallback note instead."""
     page = _goto(server, session)
+    assert page.locator(".card audio").count() == 0, "dead audio player rendered"
+    notes = page.locator(".audio-note")
+    assert notes.count() == 3
+    for i in range(notes.count()):
+        note = notes.nth(i).inner_text()
+        assert "session-local" in note and "generate it locally" in note, note
+
+
+def test_audio_player_kept_when_the_wav_exists(server, session):
+    """A WAV that is present keeps its player; the other manifest entries
+    still show the fallback note."""
+    page = session.new_page()
+
+    def audio_route(route):
+        if route.request.method != "HEAD":
+            route.continue_()
+        elif route.request.url.endswith("/audio/bwv227.1.v1.wav"):
+            route.fulfill(status=200, headers={"Content-Type": "audio/wav"}, body="")
+        else:
+            route.fulfill(status=404, body="")
+
+    page.route("**/audio/*.wav", audio_route)
+    page.goto(server.url + "/workbench/detail.html", wait_until="networkidle")
     audios = page.locator(".card audio")
-    assert audios.count() >= 1, "no audio elements"
+    assert audios.count() == 1
     src = audios.first.get_attribute("src")
-    assert "/audio/" in src and src.endswith(".wav")
-
-
-def test_audio_note_empty_until_error(server, session):
-    """The 404-on-audio path shows the render hint only when the file is
-    missing (onerror). When it exists there's no note."""
-    page = _goto(server, session)
-    # rendered file exists in this session
-    note = page.locator(".audio-note").first
-    # element is present; content depends on load success — both are valid
-    assert note.count() == 1
-
-
-def test_audio_panels_are_not_repeated_and_fallback_is_clear(server, session):
-    page = _goto(server, session)
-    # The manifest has three bwv227.1 recordings; they belong under the work
-    # once, not repeated under every seed revision.
-    assert page.locator(".card audio").count() == 3
-    assert page.locator(".audio-note").count() == 3
-    page.evaluate(
-        "document.querySelector('.card audio').dispatchEvent(new Event('error'))")
-    note = page.locator(".audio-note").first.inner_text()
-    assert "session-local" in note and "generate it locally" in note, note
+    assert src.endswith("/audio/bwv227.1.v1.wav"), src
+    notes = page.locator(".audio-note")
+    assert notes.count() == 3
+    texts = [notes.nth(i).inner_text() for i in range(notes.count())]
+    assert sum("session-local" in t for t in texts) == 2, texts
+    page.close()
 
 
 def test_workbench_interactions_zero_console_errors(server, session):

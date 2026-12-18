@@ -45,6 +45,21 @@ def test_click_renders_safe(site):
     assert "DOCTYPE html" in text or "Muse seed" in text
 
 
+def test_tree_lists_all_five_workbench_pages(site):
+    """files.html lists every served workbench page, including index.html,
+    and leaves the data files out."""
+    sess, pg = page(f"{site.url}/workbench/files.html")
+    pg.wait_for_selector("#tree .file")
+    names = pg.evaluate(
+        "[...document.querySelectorAll('#tree .file')].map(e => e.textContent.trim())"
+    )
+    sess.close()
+    assert set(names) == {"index.html", "detail.html", "coach.html",
+                          "files.html", "terminal.html"}, names
+    assert len(names) == 5, names
+    assert not any(n.startswith("data") or n.endswith(".json") for n in names), names
+
+
 def test_file_view_aria_label_keeps_the_full_filename(site):
     sess, pg = page(f"{site.url}/workbench/files.html")
     pg.wait_for_selector("#tree .file")

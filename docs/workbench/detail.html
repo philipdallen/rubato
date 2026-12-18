@@ -200,24 +200,92 @@ function probePanel(probes, workId) {
   </div>`;
 }
 
-function audioPanel(workId, audio) {
+// Audio WAVs are session-local (docs/audio/README.md): the manifest lists
+// rendered files, but Pages publishes only the manifest. Probe each file
+// before rendering a player so the page never shows a dead <audio> control;
+// missing files get the existing fallback note instead.
+const AUDIO_NOTE = 'audio file not available on this page — rendered audio is session-local; generate it locally with tools/muse_audio (see docs/audio/README.md)';
+const WORK_AUDIO_NOTE = 'no audio file for this work is on this page — rendered audio is session-local; generate it locally with tools/muse_play';
+
+// Probe audio files in a Worker: a missing WAV still logs a 404 in the page
+// console when fetched directly, and the page must stay error-free. The
+// worker reports only whether each file exists; missing files get the
+// fallback note instead of a dead <audio> control.
+let audioProbeWorker = null;
+let audioProbeSeq = 0;
+const audioProbePending = new Map();
+
+function getAudioProbeWorker() {
+  if (audioProbeWorker) return audioProbeWorker;
+  const src = `
+    self.onmessage = async (e) => {
+      const { id, url } = e.data;
+      try {
+        const r = await fetch(url, { method: 'HEAD' });
+        self.postMessage({ id, ok: r.ok });
+      } catch (err) {
+        self.postMessage({ id, ok: false });
+      }
+    };
+  `;
+  try {
+    audioProbeWorker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+  } catch (e) {
+    audioProbeWorker = null;
+    return null;
+  }
+  audioProbeWorker.onmessage = (e) => {
+    const { id, ok } = e.data;
+    const resolve = audioProbePending.get(id);
+    if (resolve) { audioProbePending.delete(id); resolve(ok); }
+  };
+  audioProbeWorker.onerror = () => {
+    for (const resolve of audioProbePending.values()) resolve(false);
+    audioProbePending.clear();
+  };
+  return audioProbeWorker;
+}
+
+function audioExists(src) {
+  const worker = getAudioProbeWorker();
+  if (!worker) return Promise.resolve(false);
+  const id = ++audioProbeSeq;
+  return new Promise((resolve) => {
+    audioProbePending.set(id, resolve);
+    worker.postMessage({ id, url: new URL(src, location.href).href });
+  });
+}
+
+async function audioPanel(workId, audio) {
   const revs = audio && audio.works && audio.works[workId];
   if (!revs) {
-    return `<div class="card"><h3>Audio</h3>
-      <audio controls preload="none" src="/audio/${workId}.wav"
-        onerror="this.parentElement.querySelector('.audio-note').textContent='no audio file for this work is on this page — rendered audio is session-local; generate it locally with tools/muse_play'"></audio>
-      <p class="audio-note"></p>
-    </div>`;
+    const src = "/audio/" + workId + ".wav";
+    const ok = await audioExists(src);
+    const player = ok
+      ? `<audio controls preload="none" src="${src}"
+        onerror="this.parentElement.querySelector('.audio-note').textContent='${WORK_AUDIO_NOTE}'"></audio>`
+      : '';
+    const note = ok ? '' : WORK_AUDIO_NOTE;
+    return `<div class="card"><h3>Audio</h3>${player}<p class="audio-note">${note}</p></div>`;
   }
-  const players = Object.entries(revs).map(([label, info]) => `
+  const entries = Object.entries(revs);
+  const present = await Promise.all(entries.map(([, info]) => audioExists("/audio/" + info.file)));
+  const players = entries.map(([label, info], i) => {
+    const src = "/audio/" + info.file;
+    const player = present[i]
+      ? `<audio controls preload="none" src="${src}"
+        onerror="this.closest('.rev').querySelector('.audio-note').textContent='${AUDIO_NOTE}'"></audio>`
+      : '';
+    const note = present[i] ? '' : AUDIO_NOTE;
+    return `
     <div class="rev">
       <div class="rev-head"><span class="rev-label">${label}</span>
         <span class="tag">${info.origin}</span>
         <span class="rev-meta">${info.duration_sec}s · ${info.notes} notes</span></div>
-      <audio controls preload="none" src="/audio/${info.file}"
-        onerror="this.closest('.rev').querySelector('.audio-note').textContent='audio file not available on this page — rendered audio is session-local; generate it locally with tools/muse_audio (see docs/audio/README.md)'"></audio>
-      <p class="audio-note"></p>
-    </div>`).join('');
+      ${player}
+      <p class="audio-note">${note}</p>
+    </div>`;
+  }).join('');
   return `<div class="card"><h3>Audio — seed revisions</h3>${players}</div>`;
 }
 
@@ -394,11 +462,12 @@ function slug(s) { return String(s).replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-
     // parallel: one network round of requests instead of a serial chain.
     const workIds = [...new Set(entries.map(e => e.work_id))];
     const sharedTasks = workIds.map(async (workId) => {
-      const [growth, directives] = await Promise.all([
+      const [growth, directives, audioCard] = await Promise.all([
         loadSafe(loadGrowth, workId),
         loadSafe(loadJSON, `data/seeds/${workId}.directives.json`),
+        audioPanel(workId, audio),
       ]);
-      return [workId, { growth, directives }];
+      return [workId, { growth, directives, audioCard }];
     });
     const revisionTasks = entries.map(async (entry) => {
       const [seedText, probes] = await Promise.all([
@@ -425,7 +494,7 @@ function slug(s) { return String(s).replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-
       // Growth is per work; render it once, under the first revision (#389).
       const firstOfWork = !seenWork.has(entry.work_id);
       const growth = firstOfWork ? shared.growth : null;
-      const audioCard = firstOfWork ? audioPanel(entry.work_id, audio) : '';
+      const audioCard = firstOfWork ? shared.audioCard : '';
       const directives = shared.directives;
       const div = document.createElement('div');
       div.className = 'work';

@@ -88,6 +88,21 @@
   .site-nav a { color:#58a6ff; text-decoration:none; }
   .site-nav a:hover { text-decoration:underline; }
   .site-nav .sn-root { color:#f0f6fc; font-weight:bold; margin-right:auto; }
+
+  /* Phone tap targets: 44x44 px floor via padding/min-height; desktop unchanged. */
+  @media (max-width: 560px) {
+    .site-nav { align-items: stretch; gap: .35rem .6rem; }
+    .site-nav a { display: inline-flex; align-items: center; justify-content: center;
+      min-height: 44px; min-width: 44px; padding: 0 .4rem; box-sizing: border-box; }
+    .rev-jump { align-items: stretch; gap: .35rem .5rem; }
+    .rev-jump a { display: inline-flex; align-items: center; justify-content: center;
+      min-height: 44px; padding: .3rem .7rem; box-sizing: border-box; }
+    .controls { flex-wrap: wrap; }
+    .controls select, .controls button { min-height: 44px; padding: .5rem .8rem; box-sizing: border-box; }
+    .wb-rev summary, .probe-detail summary { min-height: 44px; padding: .85rem 0; line-height: 1.4; box-sizing: border-box; }
+    .rehearse-actions button { min-height: 44px; min-width: 44px; padding: .55rem .9rem; box-sizing: border-box; }
+    audio { min-height: 44px; }
+  }
 </style>
 </head>
 <body>

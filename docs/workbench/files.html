@@ -34,6 +34,14 @@
     main { grid-column: 1; grid-row: 3; padding: .75rem 1rem; }
     pre.view { white-space: pre-wrap; overflow-wrap: anywhere; }
   }
+
+  /* Phone tap targets: 44x44 px floor via padding/min-height; desktop unchanged. */
+  @media (max-width: 560px) {
+    .site-nav { align-items: stretch; gap: .35rem .6rem; }
+    .site-nav a { display: inline-flex; align-items: center; justify-content: center;
+      min-height: 44px; min-width: 44px; padding: 0 .4rem; box-sizing: border-box; }
+    #tree li { display: flex; align-items: center; min-height: 44px; }
+  }
 </style>
 </head>
 <body>

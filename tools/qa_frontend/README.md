@@ -29,7 +29,7 @@ is a one-time environment cost; CI caches it). Live count:
 
 ## Coverage
 
-- work-list populates (13 rows), per-row parts/notes meta
+- work-list populates (15 rows), per-row parts/notes meta
 - row click renders detail (stats grid, pattern table, part names)
 - piano-roll `<img>` resolves (naturalWidth > 0)
 - back button returns to the list

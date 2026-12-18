@@ -18,6 +18,7 @@ from qa_frontend.harness import PageSession, serve_static  # noqa: E402
 REPO = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 DOCS = os.path.join(REPO, "docs")
 EXPLORER = os.path.join(DOCS, "explorer")
+EXPECTED_WORKS = 15
 
 
 @pytest.fixture(scope="module")
@@ -41,7 +42,9 @@ def _goto(server, session, path="/explorer/"):
 def test_work_list_populates(server, session):
     page = _goto(server, session)
     rows = page.locator(".work-row")
-    assert rows.count() == 13, f"expected 13 work rows, got {rows.count()}"
+    assert rows.count() == EXPECTED_WORKS, (
+        f"expected {EXPECTED_WORKS} work rows, got {rows.count()}"
+    )
 
 
 def test_first_row_click_renders_detail(server, session):
@@ -78,7 +81,7 @@ def test_back_button_returns_to_list(server, session):
     assert page.locator(".detail").count() == 1
     page.locator(".back").click()
     assert page.locator(".detail").count() == 0
-    assert page.locator(".work-row").count() == 13
+    assert page.locator(".work-row").count() == EXPECTED_WORKS
 
 
 def test_zero_console_errors_on_load(server, session):
@@ -103,16 +106,24 @@ def test_data_endpoint_serves_valid_json(server):
 
     with urllib.request.urlopen(server.url + "/explorer/data/works.json") as r:
         data = json.load(r)
-    assert len(data["works"]) == 13
+    assert len(data["works"]) == EXPECTED_WORKS
+    files = {w["file"] for w in data["works"]}
+    assert {"allen/clinton-st.musicxml", "allen/clinton-st.mid"} <= files
 
 
 def test_every_row_has_parts_and_notes(server, session):
     page = _goto(server, session)
     metas = page.locator(".work-row .meta")
-    assert metas.count() == 13
+    assert metas.count() == EXPECTED_WORKS
     for i in range(metas.count()):
         text = metas.nth(i).inner_text()
         assert "parts" in text and "notes" in text
+
+
+def test_clinton_st_rows_are_listed(server, session):
+    page = _goto(server, session)
+    rows = page.locator(".work-row", has_text="Clinton St")
+    assert rows.count() == 2
 
 
 def test_schubert_row_shows_large_counts(server, session):

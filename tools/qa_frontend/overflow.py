@@ -34,6 +34,7 @@ PAGES = (
     "/boardroom/competitive.html",
     "/boardroom/appendix.html",
     "/boardroom/asks.html",
+    "/proof/clinton-st/",
     "/spike/",
     "/spike/index.html",
 )

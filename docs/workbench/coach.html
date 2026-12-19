@@ -338,8 +338,11 @@ difference, then approve it or keep coaching.</p>
  *   renderSeed        mirrors muse_audio.render_seed tier=sine through
  *                     muse_render: 44.1 kHz mono, envelope at pitch, the
  *                     seed's tempo map, part gains and fixed-seed rubato
+ *   renderPiano       the hosted page's built-in piano-like synth: same
+ *                     notes, tempo map, gains and rubato seed, plus decaying
+ *                     harmonics; deterministic and fully in the browser
  *
- * Parity with the Python path is pinned by tests/test_workbench_coach_hosted.py.
+ * Parity with the Python path (renderSeed) is pinned by tests/test_workbench_coach_hosted.py.
  * Pure functions only: no DOM, no network, no globals — so the same source can
  * be evaluated in Node or in a page for comparison.
  */
@@ -1072,6 +1075,123 @@ const CoachEngine = (function () {
     };
   }
 
+  // --- piano render (hosted Coach page) ---
+
+  // Small additive piano: five decaying partials per note, slightly
+  // inharmonic like a struck string. Higher partials die faster, and the
+  // note decays over its written length with a short attack and release.
+  const PIANO_HARMONICS = [1, 2, 3, 4, 5];
+  const PIANO_AMPS = [1.0, 0.52, 0.30, 0.16, 0.09];
+  const PIANO_DECAYS = [1.0, 1.8, 2.6, 3.4, 4.4];
+  const PIANO_INHARMONICITY = 0.00035;
+
+  function renderPiano(seed, work) {
+    const params = (seed && seed.params) || {};
+    const gains = params.part_gains || {};
+    const articulation = params.articulation || {};
+    const rubatoMs = articulation.rubato_pstdev_ms || 0.0;
+    const rng = MT19937(RUBATO_SEED);
+
+    const notes = [];
+    for (const part of work.parts) {
+      for (const n of part.notes) {
+        const offset = rubatoMs ? rng.gauss(0.0, rubatoMs) : 0.0;
+        notes.push({ pitch: n.pitch, onset: n.onset, duration: n.duration,
+                     velocity: 64, offset, part: part.id });
+      }
+    }
+    const tempoMap = tempoMapFor(seed, work, notes);
+    const sortedTempo = sortedTempoMap(tempoMap);
+    const ppq = work.ppq || 480;
+
+    let maxTick = 0;
+    for (const n of notes) maxTick = Math.max(maxTick, n.onset + n.duration);
+    const maxEnd = ticksToSecSorted(maxTick, sortedTempo, ppq) + 0.5;
+    const buf = new Float64Array(Math.trunc(maxEnd * SR));
+
+    for (const n of notes) {
+      const gain = gains[n.part] === undefined ? 1.0 : gains[n.part];
+      const onsetSec0 = ticksToSecSorted(n.onset, sortedTempo, ppq);
+      const durSec = ticksToSecSorted(n.onset + n.duration, sortedTempo, ppq) - onsetSec0;
+      const onsetSec = onsetSec0 + n.offset / 1000.0;
+      const len = Math.max(1, Math.trunc(durSec * SR));
+      const attack = Math.max(1, Math.trunc(Math.min(0.004, len * 0.2 / SR) * SR));
+      const release = Math.max(1, Math.trunc(Math.min(0.03, len * 0.2 / SR) * SR));
+      const releaseStart = Math.max(attack, len - release);
+      const amp = (n.velocity / 127.0) * 0.25 * gain;
+      const freq = midiToFreq(n.pitch);
+      const tau = Math.max(0.12, Math.min(1.5, durSec * 0.6));
+      let i0 = Math.trunc(onsetSec * SR);
+      let src = 0;
+      const i1 = Math.min(buf.length, i0 + len);
+      if (i0 < 0) { src = -i0; i0 = 0; }
+      if (i1 <= i0) continue;
+      const jEnd = src + (i1 - i0);
+      for (let h = 0; h < PIANO_HARMONICS.length; h++) {
+        const k = PIANO_HARMONICS[h];
+        const omega = 2 * Math.PI * freq * k
+          * Math.sqrt(1 + PIANO_INHARMONICITY * k * k) / SR;
+        const stepSin = Math.sin(omega);
+        const stepCos = Math.cos(omega);
+        let sinJ = Math.sin(src * omega);
+        let cosJ = Math.cos(src * omega);
+        let env = amp * PIANO_AMPS[h];
+        const decStep = Math.exp(-1.0 / ((tau / PIANO_DECAYS[h]) * SR));
+        let j = src;
+        let i = i0;
+        if (j < attack) {
+          const aEnd = Math.min(jEnd, attack);
+          const aDen = attack > 1 ? attack - 1 : 1;
+          for (; j < aEnd; j++, i++) {
+            const ramp = attack > 1 ? j / aDen : 1;
+            buf[i] += sinJ * env * ramp;
+            const nextSin = sinJ * stepCos + cosJ * stepSin;
+            cosJ = cosJ * stepCos - sinJ * stepSin;
+            sinJ = nextSin;
+            env *= decStep;
+          }
+        }
+        const bEnd = Math.min(jEnd, releaseStart);
+        if (j < bEnd) {
+          for (; j < bEnd; j++, i++) {
+            buf[i] += sinJ * env;
+            const nextSin = sinJ * stepCos + cosJ * stepSin;
+            cosJ = cosJ * stepCos - sinJ * stepSin;
+            sinJ = nextSin;
+            env *= decStep;
+          }
+        }
+        if (j < jEnd) {
+          const rDen = Math.max(1, jEnd - releaseStart - 1);
+          for (; j < jEnd; j++, i++) {
+            const fade = Math.max(0, 1 - (j - releaseStart) / rDen);
+            buf[i] += sinJ * env * fade;
+            const nextSin = sinJ * stepCos + cosJ * stepSin;
+            cosJ = cosJ * stepCos - sinJ * stepSin;
+            sinJ = nextSin;
+            env *= decStep;
+          }
+        }
+      }
+    }
+
+    let peak = 0;
+    for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i]));
+
+    const samples = new Int16Array(buf.length);
+    for (let i = 0; i < buf.length; i++) {
+      const x = peak > 1.0 ? buf[i] / peak : buf[i];
+      const v = Math.trunc(x * 32767.0);
+      samples[i] = v > 32767 ? 32767 : (v < -32768 ? -32768 : v);
+    }
+    return {
+      samples,
+      duration_sec: pyRound(maxEnd, 3),
+      notes: notes.length,
+      sample_rate: SR,
+    };
+  }
+
   function wavBytes(samples, sampleRate) {
     const rate = sampleRate || SR;
     const dataBytes = samples.length * 2;
@@ -1116,7 +1236,7 @@ const CoachEngine = (function () {
 
   return {
     VERBS, DirectiveError, parseDirective, compileDirective, describeDirective,
-    scoreSeed, mockupFromWork, renderSeed, wavBytes, sha256Hex, barOnsets, MT19937,
+    scoreSeed, mockupFromWork, renderSeed, renderPiano, wavBytes, sha256Hex, barOnsets, MT19937,
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = CoachEngine;
@@ -1867,8 +1987,8 @@ async function renderStudy() {
 // --- the actions ---
 
 const SAMPLES_HOSTED_MSG = 'The sampled instrument library is not part of this page, so '
-  + 'the samples tier cannot play here. The sine tier is synthesised in your browser — '
-  + 'pick sine to hear the coaching.';
+  + 'the samples tier cannot play here. The built-in piano synth runs in your browser — '
+  + 'pick piano to hear the coaching.';
 
 // --- where state lives: the runner writes the repo, the static page writes
 //     this browser. Approve is the only action that saves anything, in either
@@ -1924,14 +2044,14 @@ function compactRound(r) {
 
 function localRender(seedObj, tier) {
   if (!state.score) throw new Error('this work has no offline score pack');
-  const r = CoachEngine.renderSeed(seedObj, state.score);
+  const r = CoachEngine.renderPiano(seedObj, state.score);
   const bytes = CoachEngine.wavBytes(r.samples, r.sample_rate);
   const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
   state.blobs.push(url);
   return CoachEngine.sha256Hex(bytes).then((sha256) => ({
     kind: 'render',
-    tier: 'sine',
-    library: 'browser sine — no setup, no key',
+    tier: 'piano',
+    library: 'browser piano — no setup, no key',
     wav: url,
     duration_sec: r.duration_sec,
     notes: r.notes,
@@ -2087,7 +2207,7 @@ async function listenOnly() {
       let score;
       try { score = localScore(state.seedObj, text, currentEra()); }
       catch (e) { setStatus(`this comment cannot compile: ${e.message}. Nothing was rendered.`, 'warn'); return; }
-      cand = await localRender(score.seed, 'sine');
+      cand = await localRender(score.seed, 'piano');
     } else {
       setStatus('rendering your comment…');
       cand = await runJSON('muse_rehearse.render-dry-run',
@@ -2121,7 +2241,7 @@ async function playBase() {
   if (!state.seed) { setStatus('pick a seeded work first.'); return; }
   if (state.mode === 'hosted' && currentTier() === 'samples') { setStatus(SAMPLES_HOSTED_MSG, 'warn'); return; }
   if (state.lastRound && state.lastRound.approved) resetRoundOutput();
-  const tier = state.mode === 'hosted' ? 'sine' : currentTier();
+  const tier = state.mode === 'hosted' ? 'piano' : currentTier();
   const workKey = state.workKey;
   const seedFile = state.seed.file;
   setBusy(true);
@@ -2147,7 +2267,7 @@ async function ensureBase(tier) {
   if (state.baseCache.has(key)) return state.baseCache.get(key);
   if (state.mode === 'hosted') {
     if (!state.score) { setStatus('this work has no offline score pack, so the base cannot be rendered here.', 'warn'); return null; }
-    const base = await localRender(state.seedObj, 'sine');
+    const base = await localRender(state.seedObj, 'piano');
     state.baseCache.set(key, base);
     return base;
   }
@@ -2182,9 +2302,9 @@ async function renderRound() {
     if (state.mode === 'hosted') {
       try { score = localScore(state.seedObj, text, era); }
       catch (e) { setStatus(`this comment cannot compile: ${e.message}. Nothing was rendered.`, 'warn'); return; }
-      base = await ensureBase('sine');
+      base = await ensureBase('piano');
       if (!base) return;
-      cand = await localRender(score.seed, 'sine');
+      cand = await localRender(score.seed, 'piano');
     } else {
       base = await ensureBase(tier);
       if (!base) return;
@@ -2297,7 +2417,7 @@ function approveHosted(round, slug) {
     slug,
     base: round.baseSeedFile || (state.seed && state.seed.file) || '',
     approved_at: new Date().toISOString(),
-    tier: round.tier || 'sine',
+    tier: round.tier || 'piano',
     summary: round.summary || '',
     seed: round.candidateSeed,
   };
@@ -2578,7 +2698,9 @@ function wireControls() {
     if (state.mode === 'hosted' && currentTier() === 'samples') { setStatus(SAMPLES_HOSTED_MSG, 'warn'); return; }
     setStatus(currentTier() === 'samples'
       ? 'tier: samples — higher quality; needs the sampled instrument library, which is not part of this page.'
-      : 'tier: sine — instant stand-in, synthesised here, needs no setup.');
+      : (state.mode === 'hosted'
+        ? 'tier: piano — built-in synth, synthesised here, needs no setup.'
+        : 'tier: sine — instant stand-in, synthesised here, needs no setup.'));
   });
 
   $('directive-input').addEventListener('input', () => {
@@ -2627,19 +2749,21 @@ function applyMode() {
     : 'The log lives in this page only; export it to keep a record. Approving a comment '
       + 'writes the directive file and revision to the repo; the log itself is never committed.';
   $('decision-note').textContent = decisionNoteText();
+  const sine = $('listen-tier').querySelector('option[value="sine"]');
+  if (sine) sine.textContent = hosted ? 'piano (built in)' : 'sine (fast)';
   const samples = $('listen-tier').querySelector('option[value="samples"]');
   if (samples) samples.textContent = hosted ? 'samples (not on this page)' : 'samples (quality)';
   $('listen-tier').setAttribute('data-tip', hosted
-    ? 'Render tier: sine is the tier this page synthesises itself — it needs no setup and no key. Samples needs the sampled instrument library, which is not part of this page.'
+    ? 'Render tier: piano is the built-in synth on this page — it needs no setup and no key. Samples needs the sampled instrument library, which is not part of this page.'
     : 'Render tier: sine is the instant stand-in that needs no setup; samples uses the sampled instrument library and needs the sample root configured on the runner.');
   $('render-btn').setAttribute('data-tip', hosted
-    ? 'Render coaching: compiles your comment in this browser, renders the base and the coached version as sine audio, scores the change, and loads both players, playing the coached take. Writes nothing — not the repo, not this browser.'
+    ? 'Render coaching: compiles your comment in this browser, renders the base and the coached version with the built-in piano synth, scores the change, and loads both players, playing the coached take. Writes nothing — not the repo, not this browser.'
     : 'Render coaching: renders the base and the coached version, scores the change, and loads both players, playing the coached take. Writes only temporary WAVs, not the repo.');
   $('base-play-btn').setAttribute('data-tip', hosted
     ? 'Play base: renders the selected seed with no comment and plays it, right here in the browser. Writes nothing.'
     : 'Play base: renders the selected seed with no comment and plays it. Writes only a temporary WAV, not the repo.');
   $('listen-btn').setAttribute('data-tip', hosted
-    ? 'Listen: compiles your comment and plays the coached sine audio in this browser. Writes nothing.'
+    ? 'Listen: compiles your comment and plays the coached piano audio in this browser. Writes nothing.'
     : 'Listen: renders your comment as audio. Writes only a temporary WAV, not the repo.');
   $('base-audio').setAttribute('data-tip', hosted
     ? 'Base player: the seed with no comment applied, synthesised in this browser. Playing it writes nothing.'

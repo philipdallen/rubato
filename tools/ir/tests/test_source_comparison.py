@@ -343,6 +343,128 @@ def test_midi_missing_time_signature_uses_default_without_mismatch(tmp_path):
     assert compare_source(str(path))["value_mismatches"] == []
 
 
+def test_note_values_match_source(tmp_path):
+    xml = SCORE.replace(
+        "</measure>",
+        "<note><rest/><duration>2</duration><voice>2</voice></note>"
+        "<note><pitch><step>E</step><octave>4</octave></pitch>"
+        "<duration>2</duration><chord/><voice>1</voice></note>"
+        "<note><grace/><pitch><step>G</step><octave>4</octave></pitch>"
+        "<voice>1</voice></note>"
+        "<note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch>"
+        "<duration>2</duration><voice>1</voice></note></measure>",
+    )
+    path = tmp_path / "notes.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    # Existing C4 spans ticks 0..4; the rest 4..6 in voice 2; the chord E4
+    # sits at the rest's onset (4) without moving the cursor; the grace G4
+    # is a zero-duration event at 6; F#4 spans 6..8.
+    assert sorted(
+        (
+            (n.onset, n.pitch, n.duration, n.is_rest, n.voice)
+            for n in work.parts[0].notes
+        ),
+        key=lambda t: (t[0], -1 if t[1] is None else t[1], t[2:]),
+    ) == [
+        (0, 60, 4, False, 1),
+        (4, None, 2, True, 2),
+        (4, 64, 2, False, 1),
+        (6, 66, 2, False, 1),
+        (6, 67, 0, False, 1),
+    ]
+    assert compare_source(str(path))["value_mismatches"] == []
+
+
+def test_wrong_note_pitch_is_reported(tmp_path, monkeypatch):
+    path = tmp_path / "wrong-pitch.musicxml"
+    path.write_text(SCORE)
+    work = load_musicxml(str(path))
+    work.parts[0].notes[0].pitch = 62  # as if <alter> had been misread
+    monkeypatch.setattr(comparison, "load_musicxml", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "P1: notes differ: missing 1 [(0, 60, 4, False, 1)], "
+        "extra 1 [(0, 62, 4, False, 1)]"
+    ]
+
+
+def test_wrong_chord_onset_rule_is_reported(tmp_path, monkeypatch):
+    xml = SCORE.replace(
+        "</measure>",
+        "<note><pitch><step>E</step><octave>4</octave></pitch>"
+        "<duration>2</duration><chord/><voice>1</voice></note></measure>",
+    )
+    path = tmp_path / "wrong-chord.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    for note in work.parts[0].notes:
+        if note.pitch == 64:
+            note.onset = 6  # as if <chord/> advanced the cursor to 4+2
+    monkeypatch.setattr(comparison, "load_musicxml", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "P1: notes differ: missing 1 [(0, 64, 2, False, 1)], "
+        "extra 1 [(6, 64, 2, False, 1)]"
+    ]
+
+
+def test_dropped_duplicate_note_is_reported(tmp_path, monkeypatch):
+    xml = SCORE.replace(
+        "</measure>",
+        "<note><pitch><step>C</step><octave>4</octave></pitch>"
+        "<duration>4</duration><chord/><voice>1</voice></note></measure>",
+    )
+    path = tmp_path / "duplicate-note.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    # Two identical C4 notes exist at tick 0/voice 1. Drop one: the multiset
+    # check catches the count loss, where a set comparison would see no change.
+    notes = work.parts[0].notes
+    del notes[next(i for i, n in enumerate(notes) if n.pitch == 60 and n.onset == 0)]
+    monkeypatch.setattr(comparison, "load_musicxml", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "P1: notes differ: missing 1 [(0, 60, 4, False, 1)], extra 0 []"
+    ]
+
+
+def test_midi_note_values_match_source(tmp_path):
+    mid = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    mid.tracks.append(track)
+    track.append(mido.Message("note_on", note=60, velocity=80, time=0))
+    track.append(mido.Message("note_on", note=64, velocity=90, time=240))
+    track.append(mido.Message("note_off", note=60, velocity=0, time=240))
+    track.append(mido.Message("note_off", note=64, velocity=0, time=0))
+    path = tmp_path / "notes.mid"
+    mid.save(str(path))
+    work = load_midi(str(path))
+    assert sorted((n.onset, n.pitch, n.duration) for n in work.parts[0].notes) == [
+        (0, 60, 480),
+        (240, 64, 240),
+    ]
+    assert compare_source(str(path))["value_mismatches"] == []
+
+
+def test_midi_wrong_note_duration_is_reported(tmp_path, monkeypatch):
+    mid = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    mid.tracks.append(track)
+    track.append(mido.Message("note_on", note=60, velocity=80, time=0))
+    track.append(mido.Message("note_off", note=60, velocity=0, time=480))
+    path = tmp_path / "wrong-duration.mid"
+    mid.save(str(path))
+    work = load_midi(str(path))
+    work.parts[0].notes[0].duration = 240
+    monkeypatch.setattr(comparison, "load_midi", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "track0: notes differ: missing 1 [(0, 60, 480)], "
+        "extra 1 [(0, 60, 240)]"
+    ]
+
+
 def test_instrument_name_is_carried_in_standard_and_direct_positions(tmp_path):
     direct = (
         "<part-name>Flute</part-name>"

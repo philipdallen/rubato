@@ -16,8 +16,9 @@ verifies the timing effect against decoded ticks: offsets shift direction
 marks, and backups/forwards move the note and direction timeline. Key-signature
 values (tick, fifths, mode) and meter values (tick, beats, beat-type) are
 compared against the decoded maps for both formats. MusicXML dynamics marks
-(tick, text) are compared against each decoded part's dynamics list. Other
-value-level comparison stays open.
+(tick, text) are compared against each decoded part's dynamics list. Note
+values (onset, pitch, duration, rest flag, voice) are compared against each
+decoded part in both formats. Other value-level comparison stays open.
 """
 
 from __future__ import annotations
@@ -40,7 +41,15 @@ from .model import (
     TIE_STOP,
     UNPITCHED,
 )
-from .musicxml import _child, _children, _local, _read_root, load_musicxml
+from .musicxml import (
+    _STEP_SEMITONES,
+    _child,
+    _children,
+    _local,
+    _read_root,
+    _text,
+    load_musicxml,
+)
 
 # Read MusicXML construct -> the decoded-IR feature its presence must leave.
 MUSICXML_CARRIER = {
@@ -575,6 +584,147 @@ def _musicxml_dynamics_mismatches(root, work) -> list:
     return mismatches
 
 
+def _sorted_note_sample(counter: Counter, limit: int = 5) -> list:
+    items = sorted(
+        counter.elements(),
+        key=lambda t: (t[0], -1 if t[1] is None else t[1], t[2:]),
+    )
+    return items[:limit]
+
+
+def _compare_note_counters(label, source_notes, decoded_notes, mismatches):
+    """Compare note multisets so a dropped duplicate of an identical note is
+    still reported (a set comparison would hide it)."""
+    source = Counter(source_notes)
+    decoded = Counter(decoded_notes)
+    missing = source - decoded
+    extra = decoded - source
+    if missing or extra:
+        mismatches.append(
+            f"{label}: notes differ: missing {sum(missing.values())} "
+            f"{_sorted_note_sample(missing)}, extra {sum(extra.values())} "
+            f"{_sorted_note_sample(extra)}"
+        )
+
+
+def _musicxml_note_mismatches(root, work) -> list:
+    """Check MusicXML note values (onset, pitch, duration, rest, voice)."""
+    ppq = work.meta.ppq
+    decoded_parts = {p.id: p for p in work.parts}
+    mismatches = []
+    for part_el in _children(root, "part"):
+        pid = part_el.attrib.get("id")
+        decoded = decoded_parts.get(pid)
+        if decoded is None:
+            continue
+        divisions = None
+        cursor = 0
+        last_onset = 0
+        source_notes = []
+
+        def to_ticks(value):
+            return value * (ppq // divisions)
+
+        for measure in _children(part_el, "measure"):
+            for el in measure:
+                tag = _local(el.tag)
+                if tag == "attributes":
+                    div_el = _child(el, "divisions")
+                    if div_el is not None and div_el.text:
+                        divisions = int(div_el.text.strip())
+                elif tag == "note":
+                    is_chord = _child(el, "chord") is not None
+                    is_grace = _child(el, "grace") is not None
+                    onset = last_onset if is_chord else cursor
+                    if is_grace:
+                        duration = 0
+                    else:
+                        dur = _child(el, "duration")
+                        duration = (
+                            to_ticks(int(dur.text.strip()))
+                            if dur is not None and (dur.text or "").strip()
+                            else 0
+                        )
+                    pitch_el = _child(el, "pitch")
+                    unpitched = (
+                        pitch_el is None and _child(el, "unpitched") is not None
+                    )
+                    if pitch_el is not None:
+                        step = _text(pitch_el, "step")
+                        octave = _text(pitch_el, "octave")
+                        alter_txt = _text(pitch_el, "alter")
+                        alter = int(float(alter_txt)) if alter_txt else 0
+                        pitch = (
+                            (int(octave) + 1) * 12
+                            + _STEP_SEMITONES[step]
+                            + alter
+                        )
+                    else:
+                        pitch = None
+                    voice_txt = _text(el, "voice")
+                    voice = int(voice_txt) if voice_txt else 1
+                    source_notes.append(
+                        (
+                            onset,
+                            pitch,
+                            duration,
+                            pitch is None and not unpitched,
+                            voice,
+                        )
+                    )
+                    if not is_chord:
+                        last_onset = onset
+                        cursor += duration
+                elif tag == "backup":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor -= to_ticks(int(dur.text.strip()))
+                elif tag == "forward":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor += to_ticks(int(dur.text.strip()))
+        decoded_notes = [
+            (n.onset, n.pitch, n.duration, n.is_rest, n.voice)
+            for n in decoded.notes
+        ]
+        _compare_note_counters(pid, source_notes, decoded_notes, mismatches)
+    return mismatches
+
+
+def _midi_note_mismatches(path, work) -> list:
+    """Check MIDI note values (onset, pitch, duration) against decoded parts."""
+    mid = mido.MidiFile(str(path))
+    decoded_parts = {p.id: p for p in work.parts}
+    mismatches = []
+    for track_index, track in enumerate(mid.tracks):
+        tick = 0
+        open_notes = {}
+        source_notes = []
+        for msg in track:
+            tick += msg.time
+            if msg.type == "note_on" and msg.velocity > 0:
+                open_notes.setdefault((msg.channel, msg.note), []).append(tick)
+            elif msg.type == "note_off" or (
+                msg.type == "note_on" and msg.velocity == 0
+            ):
+                queue = open_notes.get((msg.channel, msg.note))
+                if not queue:
+                    continue
+                onset = queue.pop(0)
+                if tick - onset <= 0:
+                    continue
+                source_notes.append((onset, msg.note, tick - onset))
+        if not source_notes:
+            continue
+        pid = f"track{track_index}"
+        decoded = decoded_parts.get(pid)
+        if decoded is None:
+            continue
+        decoded_notes = [(n.onset, n.pitch, n.duration) for n in decoded.notes]
+        _compare_note_counters(pid, source_notes, decoded_notes, mismatches)
+    return mismatches
+
+
 def compare_source(path) -> dict:
     """Compare read source constructs against the decoded IR for one file."""
     audit = coverage.audit_source(path)  # reuse the coverage classifier
@@ -619,15 +769,18 @@ def compare_source(path) -> dict:
             _musicxml_key_mismatches(root, work)
             + _musicxml_meter_mismatches(root, work)
             + _musicxml_dynamics_mismatches(root, work)
+            + _musicxml_note_mismatches(root, work)
         )
     else:
         read = set(audit["constructs"]) & coverage.MIDI_READ
         work = load_midi(path)
         features = _midi_features(work)
         timing_mismatches = []
-        value_mismatches = _midi_key_mismatches(
-            path, work
-        ) + _midi_meter_mismatches(path, work)
+        value_mismatches = (
+            _midi_key_mismatches(path, work)
+            + _midi_meter_mismatches(path, work)
+            + _midi_note_mismatches(path, work)
+        )
         for tag in read:
             if MIDI_CARRIER.get(tag) not in features:
                 untraced.add(tag)

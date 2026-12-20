@@ -51,8 +51,8 @@ SHA and each reproducible by a reader.
   `tools/muse_chain/` and confirms no work is skipped or budget-excluded.
 - **Currently:** PARTIAL — the chain is green and B9 verifies at
   recall=precision=1.0, but the gate is IR-relative; the construct-level
-  source-vs-decoded comparison is in place, and value-level closure is not
-  yet the check (see §G2 gap below).
+  and timing-effect source-vs-decoded comparison is in place, and full
+  value-level closure is not yet the check (see §G2 gap below).
 
 ### G3 — One corpus work passes the pre-registered listening rubric
 
@@ -174,10 +174,18 @@ Any unlisted `<sound>` attribute is unclassified and fails the fast suite. The
 corpus carries `sound/@dynamics` (12,451), `sound/@fine` (1) and
 `sound/@dacapo` (1) as listed exclusions, with no unclassified attributes.
 
+**Fourth slice in place:** `<offset>`, `<backup>` and `<forward>` timing
+effects are checked against decoded ticks. `comparison.py` recomputes each
+MusicXML part's source timeline: offsets must shift dynamics, hairpins and
+`<sound tempo>` marks to decoded ticks, and backups/forwards must place note
+onsets and direction marks where the IR has them. The corpus carries five
+`<offset>` marks (Beethoven 9), 1,087 `<backup>` and 33 `<forward>` marks
+across three works; every timing effect matches. Timing mismatches are
+reported in `timing_mismatches` and the fast suite expects none.
+
 **Still open for G2:** value-level comparison (source values matched against
-decoded values, not presence only); and attribute-level checks for
-`<offset>`/`<backup>`/`<forward>` timing effects and for metronome tempo
-against `<sound tempo>`. G2 stays PARTIAL until the chain diffs decoded output
+decoded values, not presence only); and metronome tempo against
+`<sound tempo>`. G2 stays PARTIAL until the chain diffs decoded output
 against the source for every read construct.
 
 ## Current state (2026-11-01)
@@ -185,7 +193,7 @@ against the source for every read construct.
 | Gate | State | Evidence |
 |---|---|---|
 | G1 spec frozen v1.0 | FAIL | `FORMAT_SPEC.md` is v0; TRL 2 (`status/trl.json`) |
-| G2 source-lossless chain | PARTIAL | chain green (IR-relative); construct-level source check in place, value-level closure open |
+| G2 source-lossless chain | PARTIAL | chain green (IR-relative); construct-level and timing-effect source checks in place, value-level closure open |
 | G3 listening rubric | FAIL | no verdict record exists |
 
 ## Open items this protocol leaves to a human

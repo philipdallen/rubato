@@ -11,8 +11,10 @@ This slice is presence-level: a construct is traced when the decoded IR has at
 least one field derived from it. For `<sound>` elements the check is per
 attribute: `@tempo` must leave a tempo-map trace, enumerated non-tempo
 attributes are documented exclusions, and any unlisted attribute is reported
-as untraced. Value-level comparison (every source value matched against its
-decoded value) stays open.
+as untraced. For `<offset>`, `<backup>` and `<forward>`, the check also
+verifies the timing effect against decoded ticks: offsets shift direction
+marks, and backups/forwards move the note and direction timeline. Other
+value-level comparison stays open.
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ from .model import (
     TIE_STOP,
     UNPITCHED,
 )
-from .musicxml import _local, _read_root, load_musicxml
+from .musicxml import _child, _children, _local, _read_root, load_musicxml
 
 # Read MusicXML construct -> the decoded-IR feature its presence must leave.
 MUSICXML_CARRIER = {
@@ -200,6 +202,124 @@ def _midi_features(work) -> set:
     return features
 
 
+def _musicxml_timing_mismatches(root, work) -> list:
+    """Check <offset>/<backup>/<forward> timing effects against decoded IR."""
+    ppq = work.meta.ppq
+    decoded_parts = {p.id: p for p in work.parts}
+    mismatches = []
+    for part_el in _children(root, "part"):
+        pid = part_el.attrib.get("id")
+        decoded = decoded_parts.get(pid)
+        if decoded is None:
+            continue
+        divisions = None
+        cursor = 0
+        last_onset = 0
+        onsets = []
+        dynamics_ticks = []
+        hairpins = []
+        tempo_marks = []
+        open_wedges = {}
+        saw_offset = saw_backup = saw_forward = False
+
+        def to_ticks(value):
+            return value * (ppq // divisions)
+
+        for measure in _children(part_el, "measure"):
+            for el in measure:
+                tag = _local(el.tag)
+                if tag == "attributes":
+                    div_el = _child(el, "divisions")
+                    if div_el is not None and div_el.text:
+                        divisions = int(div_el.text.strip())
+                elif tag == "direction":
+                    tick = cursor
+                    off = _child(el, "offset")
+                    if off is not None and off.text and off.text.strip():
+                        saw_offset = True
+                        tick += to_ticks(int(off.text.strip()))
+                    for dt in _children(el, "direction-type"):
+                        for sub in dt:
+                            sub_tag = _local(sub.tag)
+                            if sub_tag == "dynamics":
+                                dynamics_ticks.append(tick)
+                            elif sub_tag == "wedge":
+                                wtype = sub.attrib.get("type", "")
+                                number = sub.attrib.get("number", "1")
+                                if wtype in ("crescendo", "diminuendo"):
+                                    open_wedges[number] = (wtype, tick)
+                                elif wtype == "stop":
+                                    opened = open_wedges.pop(number, None)
+                                    if opened is not None:
+                                        kind, start = opened
+                                        hairpins.append((kind, start, tick))
+                    for snd in _children(el, "sound"):
+                        tempo = snd.attrib.get("tempo")
+                        if tempo:
+                            tempo_marks.append((tick, round(float(tempo) * 1000)))
+                elif tag == "sound":
+                    tempo = el.attrib.get("tempo")
+                    if tempo:
+                        tempo_marks.append((cursor, round(float(tempo) * 1000)))
+                elif tag == "note":
+                    is_chord = _child(el, "chord") is not None
+                    is_grace = _child(el, "grace") is not None
+                    onset = last_onset if is_chord else cursor
+                    onsets.append(onset)
+                    duration = 0
+                    if not is_grace:
+                        dur = _child(el, "duration")
+                        if dur is not None and dur.text:
+                            duration = to_ticks(int(dur.text.strip()))
+                    if not is_chord:
+                        last_onset = onset
+                        cursor += duration
+                elif tag == "backup":
+                    saw_backup = True
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor -= to_ticks(int(dur.text.strip()))
+                elif tag == "forward":
+                    saw_forward = True
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor += to_ticks(int(dur.text.strip()))
+
+        for number, (kind, start) in sorted(open_wedges.items()):
+            hairpins.append((kind, start, cursor))
+
+        if saw_backup or saw_forward:
+            actual_onsets = sorted(n.onset for n in decoded.notes)
+            if sorted(onsets) != actual_onsets:
+                mismatches.append(
+                    f"{pid}: <backup>/<forward> note onsets differ: "
+                    f"source {sorted(onsets)}, decoded {actual_onsets}"
+                )
+        if saw_backup or saw_forward or saw_offset:
+            actual_dynamics = sorted(d.tick for d in decoded.dynamics)
+            if sorted(dynamics_ticks) != actual_dynamics:
+                mismatches.append(
+                    f"{pid}: direction timing differs: source "
+                    f"{sorted(dynamics_ticks)}, decoded {actual_dynamics}"
+                )
+            actual_hairpins = sorted(
+                (h.kind, h.start_tick, h.end_tick) for h in decoded.hairpins
+            )
+            if sorted(hairpins) != actual_hairpins:
+                mismatches.append(
+                    f"{pid}: hairpin timing differs: source {sorted(hairpins)}, "
+                    f"decoded {actual_hairpins}"
+                )
+        if saw_offset:
+            decoded_tempo = set(work.maps.tempo)
+            for mark in tempo_marks:
+                if mark not in decoded_tempo:
+                    mismatches.append(
+                        f"{pid}: <offset> tempo mark {mark} missing from decoded map"
+                    )
+    return mismatches
+
+
 def compare_source(path) -> dict:
     """Compare read source constructs against the decoded IR for one file."""
     audit = coverage.audit_source(path)  # reuse the coverage classifier
@@ -220,7 +340,8 @@ def compare_source(path) -> dict:
         attributes = sorted(sound_attrs)
         read = (set(audit["constructs"]) & coverage.MUSICXML_READ) | set(context)
         attr_read = sound_attrs & coverage.MUSICXML_READ_ATTRIBUTES
-        features = _musicxml_features(load_musicxml(path))
+        work = load_musicxml(path)
+        features = _musicxml_features(work)
         for tag in read:
             if tag in coverage.MUSICXML_READ:
                 if tag == "sound":
@@ -238,9 +359,11 @@ def compare_source(path) -> dict:
                 untraced.add(attr)
         for attr in audit["unclassified_attributes"]:
             untraced.add(attr)
+        timing_mismatches = _musicxml_timing_mismatches(root, work)
     else:
         read = set(audit["constructs"]) & coverage.MIDI_READ
         features = _midi_features(load_midi(path))
+        timing_mismatches = []
         for tag in read:
             if MIDI_CARRIER.get(tag) not in features:
                 untraced.add(tag)
@@ -249,6 +372,7 @@ def compare_source(path) -> dict:
         "read": sorted(read),
         "attributes": attributes,
         "untraced": sorted(untraced),
+        "timing_mismatches": timing_mismatches,
     }
 
 

@@ -165,11 +165,20 @@ MusicXML, 7 MIDI) every read construct leaves a trace. The audit exposed
 `<score-part>` child behavior, closing that gap. The fast suite scans the
 corpus and expects no untraced read constructs.
 
+**Third slice in place:** `<sound>` attributes are audited as well as element
+names. `sound/@tempo` is the only read `<sound>` attribute; the remaining
+MusicXML `<sound>` attributes are documented, enumerated exclusions
+(`playback-metadata`: dynamics, pedals, pan and timing metadata;
+`playback-navigation-not-modeled`: fine, dacapo, segno and related marks).
+Any unlisted `<sound>` attribute is unclassified and fails the fast suite. The
+corpus carries `sound/@dynamics` (12,451), `sound/@fine` (1) and
+`sound/@dacapo` (1) as listed exclusions, with no unclassified attributes.
+
 **Still open for G2:** value-level comparison (source values matched against
-decoded values, not presence only); and attribute-level checks (`<sound>`
-attributes other than tempo, `<offset>`/`<backup>`/`<forward>` timing effects,
-metronome tempo against `<sound tempo>`). G2 stays PARTIAL until the chain
-diffs decoded output against the source for every read construct.
+decoded values, not presence only); and attribute-level checks for
+`<offset>`/`<backup>`/`<forward>` timing effects and for metronome tempo
+against `<sound tempo>`. G2 stays PARTIAL until the chain diffs decoded output
+against the source for every read construct.
 
 ## Current state (2026-11-01)
 

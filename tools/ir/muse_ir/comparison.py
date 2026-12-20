@@ -7,9 +7,12 @@ a trace in the decoded ``Work``. A read construct with no trace is reported as
 **untraced** — a dropped construct that is neither carried, warned about in
 ``Work.meta.warnings``, nor a documented exclusion.
 
-This first slice is presence-level: a construct is traced when the decoded IR
-has at least one field derived from it. Value-level comparison (every source
-value matched against its decoded value) stays open.
+This slice is presence-level: a construct is traced when the decoded IR has at
+least one field derived from it. For `<sound>` elements the check is per
+attribute: `@tempo` must leave a tempo-map trace, enumerated non-tempo
+attributes are documented exclusions, and any unlisted attribute is reported
+as untraced. Value-level comparison (every source value matched against its
+decoded value) stays open.
 """
 
 from __future__ import annotations
@@ -82,6 +85,11 @@ MUSICXML_CARRIER = {
     "extend": "extend",
     "backup": "notes",
     "forward": "notes",
+}
+
+# Read MusicXML attribute (sound@<name>) -> the decoded-IR feature it leaves.
+MUSICXML_ATTRIBUTE_CARRIER = {
+    "sound@tempo": "tempo",
 }
 
 # Read MIDI message type -> the decoded-IR feature its presence must leave.
@@ -197,18 +205,27 @@ def compare_source(path) -> dict:
     audit = coverage.audit_source(path)  # reuse the coverage classifier
     fmt = audit["format"]
     untraced = set()
+    attributes = []
     if fmt == "musicxml":
         root = _read_root(path, os.path.basename(str(path)))
         context = {}
+        sound_attrs = set()
         for el in root.iter():
             parent = _local(el.tag)
             if parent in coverage.MUSICXML_CONTEXT_READ:
                 for child in el:
                     context[_local(child.tag)] = parent
+            elif parent == "sound":
+                sound_attrs.update(f"sound@{attr}" for attr in el.attrib)
+        attributes = sorted(sound_attrs)
         read = (set(audit["constructs"]) & coverage.MUSICXML_READ) | set(context)
+        attr_read = sound_attrs & coverage.MUSICXML_READ_ATTRIBUTES
         features = _musicxml_features(load_musicxml(path))
         for tag in read:
             if tag in coverage.MUSICXML_READ:
+                if tag == "sound":
+                    # <sound> carries only @tempo, checked as sound@tempo below.
+                    continue
                 if MUSICXML_CARRIER.get(tag) not in features:
                     untraced.add(tag)
             elif context[tag] == "articulations":
@@ -216,13 +233,23 @@ def compare_source(path) -> dict:
                     untraced.add(tag)
             elif "dynamics" not in features:
                 untraced.add(tag)
+        for attr in attr_read:
+            if MUSICXML_ATTRIBUTE_CARRIER.get(attr) not in features:
+                untraced.add(attr)
+        for attr in audit["unclassified_attributes"]:
+            untraced.add(attr)
     else:
         read = set(audit["constructs"]) & coverage.MIDI_READ
         features = _midi_features(load_midi(path))
         for tag in read:
             if MIDI_CARRIER.get(tag) not in features:
                 untraced.add(tag)
-    return {"format": fmt, "read": sorted(read), "untraced": sorted(untraced)}
+    return {
+        "format": fmt,
+        "read": sorted(read),
+        "attributes": attributes,
+        "untraced": sorted(untraced),
+    }
 
 
 def compare_corpus(corpus_dir: str = None) -> list:

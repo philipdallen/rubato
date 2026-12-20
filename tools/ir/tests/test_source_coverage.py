@@ -12,6 +12,7 @@ from muse_ir.coverage import (
     audit_source,
     midi_coverage,
     midi_exclusion_reason,
+    musicxml_attribute_exclusion_reason,
     musicxml_coverage,
     musicxml_exclusion_reason,
 )
@@ -46,6 +47,12 @@ def test_every_corpus_construct_is_classified():
     assert {r["format"] for r in reports} == {"musicxml", "midi"}
     bad = [(r["source"], r["unclassified"]) for r in reports if r["unclassified"]]
     assert bad == [], f"unclassified constructs in corpus sources: {bad}"
+    bad_attrs = [
+        (r["source"], r["unclassified_attributes"])
+        for r in reports
+        if r["unclassified_attributes"]
+    ]
+    assert bad_attrs == [], f"unclassified attributes in corpus sources: {bad_attrs}"
 
 
 def test_read_and_excluded_constructs_are_classified():
@@ -66,8 +73,34 @@ def test_exclusion_catalogue_has_reasons():
     assert musicxml_exclusion_reason("clef") == "note-and-clef-engraving"
     assert musicxml_exclusion_reason("print") == "page-and-engraving-layout"
     assert musicxml_exclusion_reason("mystery") is None
+    assert musicxml_attribute_exclusion_reason("dynamics") == "playback-metadata"
+    assert (
+        musicxml_attribute_exclusion_reason("fine")
+        == "playback-navigation-not-modeled"
+    )
+    assert musicxml_attribute_exclusion_reason("tempo") is None
+    assert musicxml_attribute_exclusion_reason("mystery") is None
     assert midi_exclusion_reason("control_change") == "channel-voice-not-modeled"
     assert midi_exclusion_reason("mystery") is None
+
+
+def test_sound_attributes_are_classified():
+    xml = SCORE.replace(
+        "</measure>",
+        '<sound tempo="120" dynamics="80" fine="yes"/></measure>',
+    )
+    report = musicxml_coverage(io.BytesIO(xml.encode()), origin="test")
+    assert report["attributes"] == ["sound@dynamics", "sound@fine", "sound@tempo"]
+    assert report["unclassified_attributes"] == []
+
+
+def test_unknown_sound_attribute_is_unclassified():
+    xml = SCORE.replace(
+        "</measure>", '<sound dynamics="80" mystery="1"/></measure>'
+    )
+    report = musicxml_coverage(io.BytesIO(xml.encode()), origin="test")
+    assert report["unclassified"] == []
+    assert report["unclassified_attributes"] == ["sound@mystery"]
 
 
 def test_midi_source_audit(tmp_path):

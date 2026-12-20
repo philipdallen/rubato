@@ -206,6 +206,48 @@ MUSICXML_EXCLUDED = {
 
 MUSICXML_EXCLUDED_TAGS = frozenset().union(*MUSICXML_EXCLUDED.values())
 
+# Attributes the parser reads on <sound> elements. <sound> attributes other
+# than @tempo are playback or navigation metadata the v0 IR does not model;
+# they are enumerated below so an unlisted attribute surfaces as unclassified.
+MUSICXML_SOUND_READ_ATTRS = frozenset({"tempo"})
+
+MUSICXML_SOUND_EXCLUDED_ATTRS = {
+    "playback-metadata": frozenset(
+        {
+            "damper-pedal",
+            "divisions",
+            "dynamics",
+            "elevation",
+            "pan",
+            "pizzicato",
+            "soft-pedal",
+            "sostenuto-pedal",
+            "time-only",
+        }
+    ),
+    "playback-navigation-not-modeled": frozenset(
+        {
+            "coda",
+            "dacapo",
+            "dalsegno",
+            "fine",
+            "forward-repeat",
+            "segno",
+            "tocoda",
+        }
+    ),
+}
+
+MUSICXML_SOUND_EXCLUDED_ATTRS_FLAT = frozenset().union(
+    *MUSICXML_SOUND_EXCLUDED_ATTRS.values()
+)
+MUSICXML_READ_ATTRIBUTES = frozenset(
+    f"sound@{attr}" for attr in MUSICXML_SOUND_READ_ATTRS
+)
+MUSICXML_EXCLUDED_ATTRIBUTES = frozenset(
+    f"sound@{attr}" for attr in MUSICXML_SOUND_EXCLUDED_ATTRS_FLAT
+)
+
 # MIDI message types the MIDI parser reads.
 MIDI_READ = frozenset(
     {
@@ -277,6 +319,14 @@ def musicxml_exclusion_reason(tag: str):
     return None
 
 
+def musicxml_attribute_exclusion_reason(attr: str):
+    """Catalogue category for an excluded <sound> attribute, else None."""
+    for category, attrs in MUSICXML_SOUND_EXCLUDED_ATTRS.items():
+        if attr in attrs:
+            return category
+    return None
+
+
 def midi_exclusion_reason(msg_type: str):
     """Catalogue category for an excluded MIDI message type, else None."""
     for category, types in MIDI_EXCLUDED.items():
@@ -291,17 +341,24 @@ def musicxml_coverage(source, origin: str = None) -> dict:
         origin = os.path.basename(getattr(source, "name", None) or str(source))
     root = _read_root(source, origin)
     present = set()
+    attributes = set()
     context_read = set()
     for el in root.iter():
         tag = _local(el.tag)
         present.add(tag)
+        if tag == "sound":
+            attributes.update(f"sound@{attr}" for attr in el.attrib)
         if tag in MUSICXML_CONTEXT_READ:
             context_read.update(_local(child.tag) for child in el)
     classified = MUSICXML_READ | MUSICXML_EXCLUDED_TAGS | context_read
     return {
         "format": "musicxml",
         "constructs": sorted(present),
+        "attributes": sorted(attributes),
         "unclassified": sorted(present - classified),
+        "unclassified_attributes": sorted(
+            attributes - MUSICXML_READ_ATTRIBUTES - MUSICXML_EXCLUDED_ATTRIBUTES
+        ),
     }
 
 
@@ -316,7 +373,9 @@ def midi_coverage(source) -> dict:
     return {
         "format": "midi",
         "constructs": sorted(present),
+        "attributes": [],
         "unclassified": sorted(present - classified),
+        "unclassified_attributes": [],
     }
 
 

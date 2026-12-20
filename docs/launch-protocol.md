@@ -183,17 +183,26 @@ onsets and direction marks where the IR has them. The corpus carries five
 across three works; every timing effect matches. Timing mismatches are
 reported in `timing_mismatches` and the fast suite expects none.
 
-**Still open for G2:** value-level comparison (source values matched against
-decoded values, not presence only); and metronome tempo against
-`<sound tempo>`. G2 stays PARTIAL until the chain diffs decoded output
-against the source for every read construct.
+**Fifth slice in place:** key-signature values are compared against the
+decoded key map in both formats. `comparison.py` recomputes source
+`(tick, fifths, mode)` entries (default mode `major`) and reports any missing
+or extra entry in `value_mismatches`. The corpus has 165 distinct key entries
+across the eight MusicXML sources (Beethoven 9 accounts for 146), plus one
+MIDI key signature (Allen); every value and tick matches. Key signatures
+are the smallest value family not yet checked and are clean in the corpus,
+so this slice needed no decision.
+
+**Still open for G2:** value-level comparison for the remaining families
+(notes, lyrics, meter, dynamics texts, hairpins and tempo values); and
+metronome tempo against `<sound tempo>`. G2 stays PARTIAL until the chain
+diffs decoded output against the source for every read construct.
 
 ## Current state (2026-11-01)
 
 | Gate | State | Evidence |
 |---|---|---|
 | G1 spec frozen v1.0 | FAIL | `FORMAT_SPEC.md` is v0; TRL 2 (`status/trl.json`) |
-| G2 source-lossless chain | PARTIAL | chain green (IR-relative); construct-level and timing-effect source checks in place, value-level closure open |
+| G2 source-lossless chain | PARTIAL | chain green (IR-relative); construct-level, timing-effect and key-value source checks in place, other value-level closure open |
 | G3 listening rubric | FAIL | no verdict record exists |
 
 ## Open items this protocol leaves to a human

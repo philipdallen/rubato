@@ -60,6 +60,21 @@ The fast suite scans the whole corpus and fails if any tag or MIDI message
 type is neither in the parser read set nor in the exclusion catalogue — so a
 new source construct cannot enter the corpus silently.
 
+`muse_ir.comparison` decodes each source and checks that every read construct
+leaves a trace in the IR; it reports read constructs with no carrier
+(presence-level first slice, documented exclusions skipped):
+
+```python
+from muse_ir.comparison import compare_corpus, compare_source
+
+compare_source("corpus/bach/bwv227.1.mxl")  # {format, read, untraced}
+untraced = [r for r in compare_corpus() if r["untraced"]]
+```
+
+On the current corpus, every read construct leaves a trace except
+`instrument-name`, which the classifier marks read but the parser does not
+carry from its standard `<score-instrument>` position (five MusicXML works).
+
 ## Fidelity contract
 
 One `<note>` element = one `Note`. Tied notes stay separate (tie start/stop are
@@ -93,6 +108,6 @@ pip install -r tools/ir/requirements.txt
 cd tools/ir && python -m pytest
 ```
 
-138 tests: corpus known-answer conformance (all five works), source-construct
-coverage, MusicXML/MIDI unit tests, model invariant tests. The full suite
-runs in ~18 s, Beethoven 9 included.
+143 tests: corpus known-answer conformance (all five works), source-construct
+coverage and source-vs-decoded comparison, MusicXML/MIDI unit tests, model
+invariant tests. The full suite runs in ~23 s, Beethoven 9 included.

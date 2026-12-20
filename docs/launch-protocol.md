@@ -192,8 +192,17 @@ MIDI key signature (Allen); every value and tick matches. Key signatures
 are the smallest value family not yet checked and are clean in the corpus,
 so this slice needed no decision.
 
+**Sixth slice in place:** meter values are compared against the decoded meter
+map in both formats. `comparison.py` recomputes source
+`(tick, beats, beat-type)` entries and reports any missing or extra entry in
+`value_mismatches` (it accounts for the MIDI default 4/4 inserted when a
+source has no time signature at tick 0). The corpus has 40 distinct meter
+entries across the eight MusicXML sources (1,559 time-signature declarations)
+and 73 MIDI time signatures across the seven MIDI sources; every value and
+tick matches.
+
 **Still open for G2:** value-level comparison for the remaining families
-(notes, lyrics, meter, dynamics texts, hairpins and tempo values); and
+(notes, lyrics, dynamics texts, hairpins and tempo values); and
 metronome tempo against `<sound tempo>`. G2 stays PARTIAL until the chain
 diffs decoded output against the source for every read construct.
 
@@ -202,7 +211,7 @@ diffs decoded output against the source for every read construct.
 | Gate | State | Evidence |
 |---|---|---|
 | G1 spec frozen v1.0 | FAIL | `FORMAT_SPEC.md` is v0; TRL 2 (`status/trl.json`) |
-| G2 source-lossless chain | PARTIAL | chain green (IR-relative); construct-level, timing-effect and key-value source checks in place, other value-level closure open |
+| G2 source-lossless chain | PARTIAL | chain green (IR-relative); construct-level, timing-effect, key- and meter-value source checks in place, other value-level closure open |
 | G3 listening rubric | FAIL | no verdict record exists |
 
 ## Open items this protocol leaves to a human

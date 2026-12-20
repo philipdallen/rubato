@@ -14,8 +14,9 @@ attributes are documented exclusions, and any unlisted attribute is reported
 as untraced. For `<offset>`, `<backup>` and `<forward>`, the check also
 verifies the timing effect against decoded ticks: offsets shift direction
 marks, and backups/forwards move the note and direction timeline. Key-signature
-values (tick, fifths, mode) are compared against the decoded key map for both
-formats. Other value-level comparison stays open.
+values (tick, fifths, mode) and meter values (tick, beats, beat-type) are
+compared against the decoded maps for both formats. Other value-level
+comparison stays open.
 """
 
 from __future__ import annotations
@@ -408,6 +409,96 @@ def _midi_key_mismatches(path, work) -> list:
     ]
 
 
+def _musicxml_meter_mismatches(root, work) -> list:
+    """Check MusicXML time-signature values (tick, beats, beat-type) against IR."""
+    ppq = work.meta.ppq
+    source_meters = set()
+    for part_el in _children(root, "part"):
+        divisions = None
+        cursor = 0
+
+        def to_ticks(value):
+            return value * (ppq // divisions)
+
+        for measure in _children(part_el, "measure"):
+            for el in measure:
+                tag = _local(el.tag)
+                if tag == "attributes":
+                    div_el = _child(el, "divisions")
+                    if div_el is not None and div_el.text:
+                        divisions = int(div_el.text.strip())
+                    time_el = _child(el, "time")
+                    if (
+                        time_el is not None
+                        and _child(time_el, "senza-misura") is None
+                    ):
+                        beats_el = _child(time_el, "beats")
+                        beat_type_el = _child(time_el, "beat-type")
+                        beats_txt = (
+                            (beats_el.text or "").strip()
+                            if beats_el is not None
+                            else ""
+                        )
+                        beat_type_txt = (
+                            (beat_type_el.text or "").strip()
+                            if beat_type_el is not None
+                            else ""
+                        )
+                        if beats_txt and beat_type_txt:
+                            source_meters.add(
+                                (cursor, int(beats_txt), int(beat_type_txt))
+                            )
+                elif tag == "note":
+                    is_chord = _child(el, "chord") is not None
+                    is_grace = _child(el, "grace") is not None
+                    duration = 0
+                    if not is_grace:
+                        dur = _child(el, "duration")
+                        if dur is not None and dur.text:
+                            duration = to_ticks(int(dur.text.strip()))
+                    if not is_chord:
+                        cursor += duration
+                elif tag == "backup":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor -= to_ticks(int(dur.text.strip()))
+                elif tag == "forward":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor += to_ticks(int(dur.text.strip()))
+    decoded_meters = set(work.maps.meter)
+    if source_meters == decoded_meters:
+        return []
+    return [
+        "meter map differs: "
+        f"missing {sorted(source_meters - decoded_meters)}, "
+        f"extra {sorted(decoded_meters - source_meters)}"
+    ]
+
+
+def _midi_meter_mismatches(path, work) -> list:
+    """Check MIDI time_signature meta values (tick, numerator, denominator)."""
+    mid = mido.MidiFile(str(path))
+    source_meters = set()
+    for track in mid.tracks:
+        tick = 0
+        for msg in track:
+            tick += msg.time
+            if msg.type == "time_signature":
+                source_meters.add((tick, msg.numerator, msg.denominator))
+    if not any(entry[0] == 0 for entry in source_meters):
+        # The parser inserts the MIDI default 4/4 at tick 0 with a warning.
+        source_meters.add((0, 4, 4))
+    decoded_meters = set(work.maps.meter)
+    if source_meters == decoded_meters:
+        return []
+    return [
+        "meter map differs: "
+        f"missing {sorted(source_meters - decoded_meters)}, "
+        f"extra {sorted(decoded_meters - source_meters)}"
+    ]
+
+
 def compare_source(path) -> dict:
     """Compare read source constructs against the decoded IR for one file."""
     audit = coverage.audit_source(path)  # reuse the coverage classifier
@@ -448,13 +539,17 @@ def compare_source(path) -> dict:
         for attr in audit["unclassified_attributes"]:
             untraced.add(attr)
         timing_mismatches = _musicxml_timing_mismatches(root, work)
-        value_mismatches = _musicxml_key_mismatches(root, work)
+        value_mismatches = _musicxml_key_mismatches(
+            root, work
+        ) + _musicxml_meter_mismatches(root, work)
     else:
         read = set(audit["constructs"]) & coverage.MIDI_READ
         work = load_midi(path)
         features = _midi_features(work)
         timing_mismatches = []
-        value_mismatches = _midi_key_mismatches(path, work)
+        value_mismatches = _midi_key_mismatches(
+            path, work
+        ) + _midi_meter_mismatches(path, work)
         for tag in read:
             if MIDI_CARRIER.get(tag) not in features:
                 untraced.add(tag)

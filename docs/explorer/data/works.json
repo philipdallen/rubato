@@ -20,8 +20,8 @@
     "Tenor",
     "Bass"
    ],
-   "roll_bytes": 457,
-   "pack_ratio": 0.1039,
+   "roll_bytes": 481,
+   "pack_ratio": 0.1094,
    "piano_roll": "img/bach_bwv227.1.png",
    "patterns": {
     "exact repeats": 889,
@@ -50,8 +50,8 @@
     "Tenor",
     "Bass"
    ],
-   "roll_bytes": 581,
-   "pack_ratio": 0.1061,
+   "roll_bytes": 604,
+   "pack_ratio": 0.1103,
    "piano_roll": "img/bach_bwv227.3.png",
    "patterns": {
     "exact repeats": 1212,
@@ -305,7 +305,7 @@
     "Viola",
     "Violoncello"
    ],
-   "roll_bytes": 36456,
+   "roll_bytes": 36464,
    "pack_ratio": 0.0958,
    "piano_roll": "img/schubert_death-and-the-maiden.png",
    "patterns": {
@@ -342,8 +342,8 @@
     "Violoncellos",
     "Contrabasses"
    ],
-   "roll_bytes": 12561,
-   "pack_ratio": 0.0026,
+   "roll_bytes": 12623,
+   "pack_ratio": 0.0027,
    "piano_roll": "img/beethoven_beethoven-sym5-mov1.png",
    "patterns": {
     "exact repeats": 18763,
@@ -419,7 +419,7 @@
     "Violoncelli",
     "Contrabbassi"
    ],
-   "roll_bytes": 177088,
+   "roll_bytes": 177425,
    "pack_ratio": 0.0026,
    "piano_roll": "img/beethoven_beethoven-sym9.png",
    "patterns": {

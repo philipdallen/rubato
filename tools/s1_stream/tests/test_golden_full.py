@@ -24,11 +24,14 @@ GOLDEN = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "golden"
 # canonical surface. Only the three texted works moved; the ten
 # instrumental vectors are byte-identical, which is the evidence that
 # the change is additive rather than a re-encoding.
+# Sizes amended 2026-12-20: instrument-name is now carried from
+# <score-instrument>. Five MusicXML works grew; the other ten vectors stayed
+# byte-identical.
 VECTORS = {
     ("allen", "clinton-st.musicxml"): ("allen_clinton-st.json", 32208),
     ("allen", "clinton-st.mid"): ("allen_clinton-st-mid.json", 28075),
-    ("bach", "bwv227.1.mxl"): ("bach_bwv227.1.json", 40189),
-    ("bach", "bwv227.3.mxl"): ("bach_bwv227.3.json", 54480),
+    ("bach", "bwv227.1.mxl"): ("bach_bwv227.1.json", 40229),
+    ("bach", "bwv227.3.mxl"): ("bach_bwv227.3.json", 54530),
     ("bach", "bwv227.7.mxl"): ("bach_bwv227.7.json", 48846),
     ("bach", "bwv227.11.mxl"): ("bach_bwv227.11.json", 31502),
     ("byrd", "1-Kyrie.mid"): ("byrd_1-kyrie.json", 11794),
@@ -37,9 +40,9 @@ VECTORS = {
     ("byrd", "4-Sanctu.mid"): ("byrd_4-sanctu.json", 48763),
     ("byrd", "5-Bened.mid"): ("byrd_5-bened.json", 20860),
     ("byrd", "6-Agnus.mid"): ("byrd_6-agnus.json", 57520),
-    ("schubert", "death-and-the-maiden.mxl"): ("schubert_d810.json", 3809779),
-    ("beethoven", "beethoven-sym5-mov1.xml"): ("beethoven_sym5_mov1.json", 2013010),
-    ("beethoven", "beethoven-sym9.xml"): ("beethoven_sym9.json", 35982766),
+    ("schubert", "death-and-the-maiden.mxl"): ("schubert_d810.json", 3809799),
+    ("beethoven", "beethoven-sym5-mov1.xml"): ("beethoven_sym5_mov1.json", 2013107),
+    ("beethoven", "beethoven-sym9.xml"): ("beethoven_sym9.json", 35983172),
 }
 
 

@@ -157,20 +157,19 @@ the decoded IR. A read construct is traced when the IR carries a field derived
 from it, or when the parser records an explicit warning in
 `Work.meta.warnings` for a warned construct (`<metronome>`, `<senza-misura>`);
 documented exclusions are skipped. On the current corpus (15 sources: 8
-MusicXML, 7 MIDI) every read construct leaves a trace except one gap:
-`instrument-name` is classified read but is not carried from its standard
-position inside the excluded `<score-instrument>` container in five MusicXML
-works (Bach BWV 227.1 and 227.3, Beethoven 5 and 9, Schubert). The comparison
-reports that gap; it does not fix it. The fast suite scans the corpus and pins
-the known gap.
+MusicXML, 7 MIDI) every read construct leaves a trace. The audit exposed
+`instrument-name` as classified read but not carried from its standard
+`<score-instrument>` position in five MusicXML works (Bach BWV 227.1 and
+227.3, Beethoven 5 and 9, Schubert). The MusicXML parser now carries
+`instrument-name` from `<score-instrument>` and keeps the existing direct
+`<score-part>` child behavior, closing that gap. The fast suite scans the
+corpus and expects no untraced read constructs.
 
 **Still open for G2:** value-level comparison (source values matched against
-decoded values, not presence only); attribute-level checks (`<sound>`
+decoded values, not presence only); and attribute-level checks (`<sound>`
 attributes other than tempo, `<offset>`/`<backup>`/`<forward>` timing effects,
-metronome tempo against `<sound tempo>`); and the decision on the exposed
-`instrument-name` gap (read it from `<score-instrument>` or move it to the
-exclusion catalogue). G2 stays PARTIAL until the chain diffs decoded output
-against the source for every read construct.
+metronome tempo against `<sound tempo>`). G2 stays PARTIAL until the chain
+diffs decoded output against the source for every read construct.
 
 ## Current state (2026-11-01)
 

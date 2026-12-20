@@ -177,12 +177,14 @@ Slow-test convention: tests too heavy for the fast tier carry
 deselects them with `-m "not slow"`, `--full` runs them.
 ```
 
-**Gate of record.** Until the GitHub Actions runner issue resolves
-(issue #194), the working gate is the pre-push hook: enable it once per
-checkout with `git config core.hooksPath scripts`, and every push to `dev`
-runs the fast tier and refuses on failure. The workflow files are valid
-YAML and resume as the server-side gate the moment account health
-resolves.
+**Gate of record.** The server-side gate is the conformance workflow
+(`.github/workflows/conformance.yml`), which runs on every push to `main`
+— for example the green run
+<https://github.com/philipdallen/rubato/actions/runs/39075467147> (push to
+`main` @ 8c7be79, 2026-10-17). The pre-push hook is a local fast-fail
+convenience, not the record: enable it once per checkout with
+`git config core.hooksPath scripts`, and it runs the fast tier and refuses
+the push on failure.
 
 ## Seed iteration loop
 
@@ -214,6 +216,28 @@ commit. CI = the conformance workflow (`.github/workflows/conformance.yml`,#163)
 with a manual one-shot re-run for flaky failures (.github/workflows/retry-flaky.yml,
 #293->#300: workflow_dispatch-only with run_id input; docs: docs/ci-retry.md.
 Update this section as tooling lands — do not leave it stale.
+
+## Sample CDN (tools/muse_cdn)
+
+The CC-licensed sample libraries (VSCO 2 CE, Sonatina SSO) are served to
+agents from Cloudflare R2 by the `rubato-samples-cdn` worker
+(<https://rubato-samples-cdn.rubato.workers.dev>). `GET /` serves a small
+browser console for humans (library tree, audio preview); agents use
+`/manifest.json` and `/libs/<lib>/<path>`. Everything is token-gated
+(`CDN_TOKEN`); the worker fails closed without it.
+
+**The live worker deploys itself.** `.github/workflows/deploy-muse-cdn.yml`
+runs on every push to `main` touching `tools/muse_cdn/worker/**`, weekly on a
+schedule as a drift corrector, and on demand via `workflow_dispatch`. It needs
+the repository secret `CLOUDFLARE_API_TOKEN` (Account -> Workers R2 Storage:
+Edit, Workers Scripts: Edit). The deploy is direct Cloudflare REST and
+re-declares the R2 binding every time — a script upload whose metadata omits
+bindings *removes* them (this took the live worker down once, 2026-10-19).
+Never deploy the worker by hand when the workflow can do it; if you must,
+mirror the workflow steps exactly.
+
+License boundary: CC0 / CC-licensed content only. Never upload Spitfire
+libraries — their EULA forbids redistribution. See `tools/muse_cdn/README.md`.
 
 ## Repository layout
 
@@ -255,7 +279,11 @@ tools/muse_probes/    # W-B1 seed-iteration probe engine
 tools/muse_mockup/    # L1 mockup harness
 tools/muse_provider/  # L1.2 pluggable LLM generate interface (Gemini + recorded fixtures)
 tools/muse_generate/  # L1.3 generate → validate → fix loop
+tools/muse_form/      # F1 windowed compressibility/form-curve analyzer
 tools/muse_grow/      # G1 seed growth harness (iteration deltas + trajectory)
+tools/muse_lineage/   # S3.8a chain-walk/verify helper (provenance back-walk)
+tools/muse_rehearse/  # R2 rehearsal directives (natural language → seed revisions)
+tools/muse_study/     # R3 conductor-training study scripts + survival feedback
 tools/muse_chain/     # E2E chain harness (parse → pack → container → decode → verify → render)
 tools/muse_explorer/  # corpus explorer (QA static surface)
 tools/muse_workbench_runner/  # workbench data regeneration (probes/growth artifacts)
@@ -269,3 +297,11 @@ blockers/             # open_/closed_ blocker reports
 bugs/                 # open_/closed_ bug log (defects found in flight; review like blockers)
 tests/                # open_/closed_ test specs (runtime tests live beside the code)
 ```
+
+The `tools/` entries above are product tools. The repo also carries automation
+scripts at the same level — `tools/auditor.py`, `tools/hub_sweep.py`,
+`tools/boardroom_stats.py`, `tools/claim_stale_check.py`, and
+`tools/test_runner_meta.py` / `tools/test_runner_parallel.py` (with their
+`tools/auditor/` and `tools/hub_sweep/` test dirs). These are repo
+infrastructure, not product tools, and are deliberately not listed above.
+

@@ -30,7 +30,11 @@ QA/explorer/workbench surfaces.
   stays session-local.
 - **`manifest.json` is committed** (it is JSON, not audio): the workbench
   page's per-revision audio index, written by `tools/muse_audio`
-  (#243). Stand-in entries (`origin: stand-in`) regenerate byte-for-byte
+  (#243). Its `published` list names the WAVs actually served with the site;
+  Pages copies only `manifest.json` and no WAVs, so the list stays empty
+  unless a WAV is committed and listed. The workbench page requests only
+  files on that list and shows the fallback note for the rest. Stand-in
+  entries (`origin: stand-in`) regenerate byte-for-byte
   from (work, seed revision) — the manifest's sha256 pins them. `llm-*`
   entries are live-LLM renders: artifacts of a moment, regenerated only
   by an explicit new live run (never silently). Regenerate stand-ins with:

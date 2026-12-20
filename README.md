@@ -2,6 +2,11 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
+> **Start here.** New to the repo? Read this file, then
+> [FORMAT_SPEC.md](FORMAT_SPEC.md) (the format), then
+> [docs/decision-log.md](docs/decision-log.md) (why it is this way).
+> [docs/README.md](docs/README.md) indexes every doc by phase.
+
 **An executable music format.** A `.ru` file packages a musical work as three
 components: the **score** (the fixed work — our compressed MusicXML), the
 **prompt** (the interpretive space), and the **manifest** (plaintext rights).
@@ -61,17 +66,38 @@ Phases 0–4 of the build plan ([docs/pipeline.md](docs/pipeline.md)) are
 complete; Phase 5 (the unveiling) is partly landed and the public publication
 step is deliberately deferred.
 
-| Component | Status | Visibility |
-|---|---|---|
-| Format spec ([FORMAT_SPEC.md](FORMAT_SPEC.md)) | v0 design draft; the encoding and language sections are pinned by Phase 0/1 evidence | Public at launch |
-| Reference corpus ([corpus/](corpus/)) | **Acquired** — Bach, Byrd, Schubert, Beethoven 5, Beethoven 9 complete | Public domain sources |
-| Workbench + analyzer (W-series) | **Landed** — event IR, corpus loader, analyzer, diff tool, visualizer, B9 scaling fix | Internal |
-| Compressor (MusicXML → `.ru`) | **Landed** — score S2 [tools/muse_roll](tools/muse_roll/), language S4 [tools/muse_ops](tools/muse_ops/), container S5 [tools/muse_mu](tools/muse_mu/), seed S3 series [tools/muse_seed](tools/muse_seed/) | Proprietary |
-| Deterministic player | **Landed** — decoder P1 [tools/muse_decode](tools/muse_decode/), renderer P2 [tools/muse_play](tools/muse_play/), conformance suite P3 [tools/muse_ci](tools/muse_ci/) | Public at launch |
-| E2E chain gate | **Landed** — source → IR → pack → container → decode → render, determinism-checked; B9 verifies at recall=precision=1.0 ([tools/muse_chain](tools/muse_chain/)) | Internal |
-| Seed authoring (C-series) | **Landed** — format impl, AI-assisted authoring, budget calibration, assertion authoring | Proprietary |
-| LLM player (L-series) | **Landed** — mockup harness L1 [tools/muse_mockup](tools/muse_mockup/), renderer L2 [tools/muse_render](tools/muse_render/), A/B rig L3 [tools/muse_compare](tools/muse_compare/), distiller L4 [tools/muse_distill](tools/muse_distill/) | **The product — proprietary** |
-| Event (E-series) | E1 work + E2 venue **done**; E3 recording plan drafted, **publication blocked** on a concert-worthy Phase-4 result | At launch |
+**Launch-ready** means all three gates in
+[docs/launch-protocol.md](docs/launch-protocol.md) hold, each checkable by a
+reader:
+
+1. **G1 — spec frozen at v1.0** (`head -1 FORMAT_SPEC.md` reads v1.0).
+2. **G2 — every corpus work round-trips losslessly** through the chain gate,
+   with the losslessness comparison run against the *source*, not only the IR
+   (`python3 tools/muse_chain/cli.py --all`).
+3. **G3 — one corpus work passes a pre-registered listening rubric** scored by
+   at least three independent evaluators, with the founder's by-ear judgment as
+   one of the three, not the criterion.
+
+The rubric, the evaluator pool, and the pass threshold for G3 are fixed in
+[docs/launch-protocol.md](docs/launch-protocol.md) *before* any work is heard.
+As of 2026-11-01 no gate holds; until all three do, nothing is announced.
+
+The **TRL** column is the component's readiness level from
+[status/trl.json](status/trl.json) (1 = idea, 9 = proven in the field); the
+`_rationale` block there gives the done-when behind each number. A dash means
+the component is not separately rated there.
+
+| Component | TRL | Status | Visibility |
+|---|---|---|---|
+| Format spec ([FORMAT_SPEC.md](FORMAT_SPEC.md)) | 2 | v0 design draft; the encoding and language sections are pinned by Phase 0/1 evidence | Public at launch |
+| Reference corpus ([corpus/](corpus/)) | 6 | **Acquired** — Bach, Byrd, Schubert, Beethoven 5, Beethoven 9 complete | Public domain sources |
+| Workbench + analyzer (W-series) | 5 | **Landed** — event IR, corpus loader, analyzer, diff tool, visualizer, B9 scaling fix | Internal |
+| Compressor (MusicXML → `.ru`) | 5 | **Landed** — score S2 [tools/muse_roll](tools/muse_roll/), language S4 [tools/muse_ops](tools/muse_ops/), container S5 [tools/muse_mu](tools/muse_mu/), seed S3 series [tools/muse_seed](tools/muse_seed/) | Proprietary |
+| Deterministic player | 6 | **Landed** — decoder P1 [tools/muse_decode](tools/muse_decode/), renderer P2 [tools/muse_play](tools/muse_play/), conformance suite P3 [tools/muse_ci](tools/muse_ci/) | Public at launch |
+| E2E chain gate | — | **Landed** — source → IR → pack → container → decode → render, determinism-checked; B9 verifies at recall=precision=1.0 ([tools/muse_chain](tools/muse_chain/)) | Internal |
+| Seed authoring (C-series) | 5 | **Landed** — format impl, AI-assisted authoring, budget calibration, assertion authoring | Proprietary |
+| LLM player (L-series) | 3 | **Landed** — mockup harness L1 [tools/muse_mockup](tools/muse_mockup/), renderer L2 [tools/muse_render](tools/muse_render/), A/B rig L3 [tools/muse_compare](tools/muse_compare/), distiller L4 [tools/muse_distill](tools/muse_distill/) | **The product — proprietary** |
+| Event (E-series) | — | E1 work + E2 venue **done**; E3 recording plan drafted, **publication blocked** on a concert-worthy Phase-4 result | At launch |
 
 ## The corpus
 
@@ -93,3 +119,7 @@ lives in [docs/pipeline.md](docs/pipeline.md).
 4. **Composer-owned, rights-carrying.** Plaintext manifest: license,
    provenance, AI disclosure. No artist lookalikes without license.
 5. **Own the format, not the models.** LLMs are the utility; Rubato is the radio.
+
+## Cite this work
+
+Citation metadata live in [CITATION.cff](CITATION.cff); GitHub's "Cite this repository" reads them.

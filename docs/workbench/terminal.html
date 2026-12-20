@@ -32,6 +32,18 @@
   .site-nav a { color:#58a6ff; text-decoration:none; }
   .site-nav a:hover { text-decoration:underline; }
   .site-nav .sn-root { color:#f0f6fc; font-weight:bold; margin-right:auto; }
+
+  /* Phone tap targets: 44x44 px floor via padding/min-height; desktop unchanged. */
+  @media (max-width: 560px) {
+    .site-nav { align-items: stretch; gap: .35rem .6rem; }
+    .site-nav a { display: inline-flex; align-items: center; justify-content: center;
+      min-height: 44px; min-width: 44px; padding: 0 .4rem; box-sizing: border-box; }
+    .drawer button, .prompt button, .prompt input, .generate select, .generate button, .generate textarea {
+      min-height: 44px; box-sizing: border-box; }
+    .drawer button, .prompt button, .generate button { min-width: 44px; padding: .55rem .8rem; }
+    .prompt input, .generate select { padding: .55rem .8rem; }
+    .generate textarea { padding: .5rem .6rem; }
+  }
 </style>
 </head>
 <body>
@@ -39,6 +51,7 @@
   <a class="sn-root" href="/index.html">Muse QA</a>
   <a href="/explorer/">Corpus explorer</a>
   <a href="/workbench/detail.html">Seed workbench</a>
+  <a href="/workbench/coach.html">Coaching</a>
   <a href="/workbench/files.html">Files</a>
   <a href="/workbench/terminal.html">Terminal</a>
   <a href="/boardroom/">Boardroom</a>

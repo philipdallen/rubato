@@ -91,5 +91,7 @@ def test_golden_vector_set_covers_corpus_tiers():
         "byrd_5-bened.json",
         "byrd_6-agnus.json",
         "beethoven_sym9.json",
+        "allen_clinton-st.json",
+        "allen_clinton-st-mid.json",
     }
     assert expected <= vectors, f"missing vectors: {sorted(expected - vectors)}"

@@ -6,11 +6,13 @@ action on its own.** Every finding is a proposal held for review.
 
 ## What it is not
 
-- **Not an agent.** It is a deterministic script (`tooling/auditor.py`). No LLM,
+- **Not an agent.** It is a deterministic script (`tools/auditor.py`). No LLM,
   no token cost per run, nothing to hallucinate. Every finding is a mechanical
   fact about the tree. This is a deliberate choice: the checks below are all
   decidable by inspection, and a deterministic run is safe to re-trigger.
-- **Not a fixer.** It never edits code, merges, closes, or resolves anything.
+- **Not a fixer.** It never edits code, merges, or resolves anything. It closes
+  exactly one class of issue -- stale `Auditor digest` digests (see "Digest
+  retention" below) -- and never proposals.
 - **Not a second tracker.** It opens proposals and a digest; it does not move
   work through the pipeline.
 - **Not connected to the dashboard.** It writes one line to this repo's own
@@ -91,7 +93,9 @@ exits without creating anything** — no issue, no comment, no status line.
 
 ### Architecture & drift, continued
 
-- **`stale-owner-ref`** — references to the retired account slug `allenpd728`
+- **`stale-owner-ref`** — references to a retired account slug (the exact slug
+  lives in `RETIRED_OWNER_SLUGS` in `tools/auditor.py` and is not repeated here,
+  because this file is itself scanned)
   surviving outside the frozen record. A clone URL, `--repo` example, or prose
   sentence that still names the old slug tells a reader or an agent to use an
   address that no longer resolves. The frozen decision and history logs are
@@ -173,7 +177,9 @@ appends **one** line:
 
 ## Hard constraints (enforced, and tested)
 
-- Never merge, close, or auto-resolve anything.
+- Never merge or auto-resolve anything. The single sanctioned close is digest
+  retention (below); proposals (`auditor:proposed`/`auditor:revise`) are never
+  closed by automation.
 - Never add a claimable-status label — only the human does that, after review.
 - Never edit code. The only files it writes are `status/auditor_state.json` and
   `status_log.jsonl`.
@@ -181,18 +187,29 @@ appends **one** line:
 - The analysis is read-only and takes no lock, so it cannot race a concurrent
   agent; the only shared state it mutates is appended under a single write.
 
+## Amended contract: digest retention
+
+One deliberate, scoped addition to the original contract (shipped 2026-10-17):
+
+- **Digest retention.** At the end of each daily run the auditor closes digest
+  issues older than the newest 7, selected by title prefix (`Auditor digest —`)
+  *and* the label set exactly `["on-hold"]`. Anything carrying
+  `auditor:proposed`/`auditor:revise` (or any other label) is never selected.
+  Closing is dedup-neutral: digest titles are date-unique and the auditor never
+  reopens closed issues.
+
 ## Running it by hand
 
 ```bash
-python3 tooling/auditor.py --repo philipdallen/<repo> --dry-run   # print findings, write nothing
-python3 tooling/auditor.py --repo philipdallen/<repo>             # do a real run
-python3 tooling/auditor.py --repo philipdallen/<repo> --force     # ignore the checkpoint
+python3 tools/auditor.py --repo philipdallen/<repo> --dry-run   # print findings, write nothing
+python3 tools/auditor.py --repo philipdallen/<repo>             # do a real run
+python3 tools/auditor.py --repo philipdallen/<repo> --force     # ignore the checkpoint
 ```
 
 Tests are offline and stdlib-only:
 
 ```bash
-python3 tooling/tests/test_auditor.py
+python3 tools/auditor/tests/test_auditor.py
 ```
 
 ## Which parts of the spec were interpreted
@@ -210,7 +227,7 @@ Recorded rather than decided silently:
   a read-only auditor's remit. The digest note records the indirect signal
   instead: a gate count that does not match the number of executables.
 - **TODO/FIXME age threshold** (120 days) and the report cap (8) were chosen, not
-  specified. Both are constants at the top of `tooling/auditor.py`.
+  specified. Both are constants at the top of `tools/auditor.py`.
 - **Checkpoint location** — `status/auditor_state.json`, because `status/` already
   exists in this repo family and the spec forbade inventing a new location.
 - **`auditor:revise` is defined but not yet produced** by a built-in check. The

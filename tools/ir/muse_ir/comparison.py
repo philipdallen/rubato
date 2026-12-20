@@ -13,8 +13,9 @@ attribute: `@tempo` must leave a tempo-map trace, enumerated non-tempo
 attributes are documented exclusions, and any unlisted attribute is reported
 as untraced. For `<offset>`, `<backup>` and `<forward>`, the check also
 verifies the timing effect against decoded ticks: offsets shift direction
-marks, and backups/forwards move the note and direction timeline. Other
-value-level comparison stays open.
+marks, and backups/forwards move the note and direction timeline. Key-signature
+values (tick, fifths, mode) are compared against the decoded key map for both
+formats. Other value-level comparison stays open.
 """
 
 from __future__ import annotations
@@ -22,8 +23,10 @@ from __future__ import annotations
 import glob
 import os
 
+import mido
+
 from . import coverage
-from .midi import load_midi
+from .midi import _KEY_FIFTHS, load_midi
 from .model import (
     CHORD,
     FERMATA,
@@ -320,6 +323,91 @@ def _musicxml_timing_mismatches(root, work) -> list:
     return mismatches
 
 
+def _musicxml_key_mismatches(root, work) -> list:
+    """Check MusicXML key-signature values (tick, fifths, mode) against IR."""
+    ppq = work.meta.ppq
+    source_keys = set()
+    for part_el in _children(root, "part"):
+        divisions = None
+        cursor = 0
+
+        def to_ticks(value):
+            return value * (ppq // divisions)
+
+        for measure in _children(part_el, "measure"):
+            for el in measure:
+                tag = _local(el.tag)
+                if tag == "attributes":
+                    div_el = _child(el, "divisions")
+                    if div_el is not None and div_el.text:
+                        divisions = int(div_el.text.strip())
+                    key_el = _child(el, "key")
+                    if key_el is not None:
+                        fifths_el = _child(key_el, "fifths")
+                        fifths_txt = (
+                            (fifths_el.text or "").strip()
+                            if fifths_el is not None
+                            else ""
+                        )
+                        if fifths_txt:
+                            mode_el = _child(key_el, "mode")
+                            mode_txt = (
+                                (mode_el.text or "").strip()
+                                if mode_el is not None
+                                else ""
+                            )
+                            source_keys.add(
+                                (cursor, int(fifths_txt), mode_txt or "major")
+                            )
+                elif tag == "note":
+                    is_chord = _child(el, "chord") is not None
+                    is_grace = _child(el, "grace") is not None
+                    duration = 0
+                    if not is_grace:
+                        dur = _child(el, "duration")
+                        if dur is not None and dur.text:
+                            duration = to_ticks(int(dur.text.strip()))
+                    if not is_chord:
+                        cursor += duration
+                elif tag == "backup":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor -= to_ticks(int(dur.text.strip()))
+                elif tag == "forward":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor += to_ticks(int(dur.text.strip()))
+    decoded_keys = set(work.maps.key)
+    if source_keys == decoded_keys:
+        return []
+    return [
+        "key signature map differs: "
+        f"missing {sorted(source_keys - decoded_keys)}, "
+        f"extra {sorted(decoded_keys - source_keys)}"
+    ]
+
+
+def _midi_key_mismatches(path, work) -> list:
+    """Check MIDI key_signature meta values (tick, fifths, mode) against IR."""
+    mid = mido.MidiFile(str(path))
+    source_keys = set()
+    for track in mid.tracks:
+        tick = 0
+        for msg in track:
+            tick += msg.time
+            if msg.type == "key_signature":
+                fifths, mode = _KEY_FIFTHS[msg.key]
+                source_keys.add((tick, fifths, mode))
+    decoded_keys = set(work.maps.key)
+    if source_keys == decoded_keys:
+        return []
+    return [
+        "key signature map differs: "
+        f"missing {sorted(source_keys - decoded_keys)}, "
+        f"extra {sorted(decoded_keys - source_keys)}"
+    ]
+
+
 def compare_source(path) -> dict:
     """Compare read source constructs against the decoded IR for one file."""
     audit = coverage.audit_source(path)  # reuse the coverage classifier
@@ -360,10 +448,13 @@ def compare_source(path) -> dict:
         for attr in audit["unclassified_attributes"]:
             untraced.add(attr)
         timing_mismatches = _musicxml_timing_mismatches(root, work)
+        value_mismatches = _musicxml_key_mismatches(root, work)
     else:
         read = set(audit["constructs"]) & coverage.MIDI_READ
-        features = _midi_features(load_midi(path))
+        work = load_midi(path)
+        features = _midi_features(work)
         timing_mismatches = []
+        value_mismatches = _midi_key_mismatches(path, work)
         for tag in read:
             if MIDI_CARRIER.get(tag) not in features:
                 untraced.add(tag)
@@ -373,6 +464,7 @@ def compare_source(path) -> dict:
         "attributes": attributes,
         "untraced": sorted(untraced),
         "timing_mismatches": timing_mismatches,
+        "value_mismatches": value_mismatches,
     }
 
 

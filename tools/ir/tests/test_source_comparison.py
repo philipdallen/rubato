@@ -2,7 +2,7 @@
 
 import mido
 
-from muse_ir import coverage, comparison, load_musicxml
+from muse_ir import coverage, comparison, load_midi, load_musicxml
 from muse_ir.comparison import compare_corpus, compare_source
 
 from conftest import CORPUS_ROOT
@@ -162,6 +162,69 @@ def test_dropped_timing_effect_is_reported(tmp_path, monkeypatch):
     assert any("<backup>/<forward> note onsets differ" in m for m in report["timing_mismatches"])
 
 
+def test_key_signature_values_match_source(tmp_path):
+    xml = SCORE.replace(
+        "<key><fifths>0</fifths><mode>major</mode></key>",
+        "<key><fifths>-2</fifths><mode>minor</mode></key>",
+    ).replace(
+        "</measure>",
+        "<attributes><key><fifths>1</fifths></key></attributes></measure>",
+    )
+    path = tmp_path / "keys.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    # The second key has no <mode> and defaults to major at tick 4.
+    assert sorted(work.maps.key) == [(0, -2, "minor"), (4, 1, "major")]
+    assert compare_source(str(path))["value_mismatches"] == []
+
+
+def test_wrong_key_signature_value_is_reported(tmp_path, monkeypatch):
+    path = tmp_path / "wrong-key.musicxml"
+    path.write_text(SCORE)
+    work = load_musicxml(str(path))
+    work.maps.key = [(0, 1, "major")]
+    monkeypatch.setattr(comparison, "load_musicxml", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "key signature map differs: missing [(0, 0, 'major')], "
+        "extra [(0, 1, 'major')]"
+    ]
+
+
+def test_midi_key_signature_values_match_source(tmp_path):
+    mid = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    mid.tracks.append(track)
+    track.append(mido.MetaMessage("key_signature", key="F", time=0))
+    track.append(mido.Message("note_on", note=60, velocity=80, time=0))
+    track.append(mido.Message("note_off", note=60, velocity=0, time=480))
+    track.append(mido.MetaMessage("key_signature", key="D", time=0))
+    path = tmp_path / "keys.mid"
+    mid.save(str(path))
+    work = load_midi(str(path))
+    assert sorted(work.maps.key) == [(0, -1, "major"), (480, 2, "major")]
+    assert compare_source(str(path))["value_mismatches"] == []
+
+
+def test_midi_wrong_key_signature_value_is_reported(tmp_path, monkeypatch):
+    mid = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    mid.tracks.append(track)
+    track.append(mido.MetaMessage("key_signature", key="F", time=0))
+    track.append(mido.Message("note_on", note=60, velocity=80, time=0))
+    track.append(mido.Message("note_off", note=60, velocity=0, time=480))
+    path = tmp_path / "wrong-key.mid"
+    mid.save(str(path))
+    work = load_midi(str(path))
+    work.maps.key = [(0, 0, "major")]
+    monkeypatch.setattr(comparison, "load_midi", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "key signature map differs: missing [(0, -1, 'major')], "
+        "extra [(0, 0, 'major')]"
+    ]
+
+
 def test_instrument_name_is_carried_in_standard_and_direct_positions(tmp_path):
     direct = (
         "<part-name>Flute</part-name>"
@@ -212,6 +275,11 @@ def test_real_corpus_comparison_finds_no_untraced_constructs():
         for r in reports
         if r["timing_mismatches"]
     ]
+    value_bad = [
+        (r["source"], r["value_mismatches"])
+        for r in reports
+        if r["value_mismatches"]
+    ]
     # Also confirm the corpus has non-tempo <sound> attributes that the audit
     # treats as documented exclusions rather than silent drops.
     audit = {r["source"]: r for r in coverage.audit_corpus(CORPUS_ROOT)}
@@ -221,6 +289,7 @@ def test_real_corpus_comparison_finds_no_untraced_constructs():
     assert "sound@fine" in audit["schubert/death-and-the-maiden.mxl"]["attributes"]
     assert bad == [], f"untraced read constructs: {bad}"
     assert timing_bad == [], f"timing mismatches: {timing_bad}"
+    assert value_bad == [], f"value mismatches: {value_bad}"
     by_source = {r["source"]: r for r in reports}
     for source in (
         "bach/bwv227.1.mxl",

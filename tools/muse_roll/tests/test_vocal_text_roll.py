@@ -198,7 +198,7 @@ def test_b9_per_lyric_byte_cost_is_interning_bounded():
     """Item 7 of #319: at scale, pin both the distinct-syllable count and the
     per-lyric byte cost. B9's 3,587 texted notes carry only 231 distinct
     syllables, so removing all text must shrink the payload by far less than
-    a naive fixed cost per note would imply. The 8,807-byte delta (≈2.45
+    a naive fixed cost per note would imply. The 8,832-byte delta (≈2.46
     bytes/lyric) is the amendment already pinned in test_roll_gaps.py; this
     asserts the *mechanism* — a small distinct set — directly, so a change
     that stopped interning (making the delta grow with note count) fails
@@ -216,8 +216,8 @@ def test_b9_per_lyric_byte_cost_is_interning_bounded():
             n.extend = False
             n.verses = ()
     delta = len(encode(work)) - len(encode(stripped))
-    assert delta == 8807, (
-        f"B9 text costs {delta} bytes; pinned at 8807 (3,587 lyrics + 405 "
+    assert delta == 8832, (
+        f"B9 text costs {delta} bytes; pinned at 8832 (3,587 lyrics + 405 "
         "melismas, interned). Drift means either the corpus or the encoding "
         "changed — review, then amend this pin and test_roll_gaps.py together"
     )

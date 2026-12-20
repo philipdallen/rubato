@@ -47,8 +47,10 @@ def test_beethoven9_roundtrip_budget():
     # Non-texted works are byte-identical (the new presence bits were unused,
     # so the golden fixtures did not move); only B9 pays. Source amendment:
     # FORMAT_SPEC.md §4.6 + §8 and docs/pipeline.md S6.
-    assert len(payload) == 177088, (
-        f"B9 roll is {len(payload)} bytes, pinned at 177088 — drift is a review"
+    # Amended 2026-12-20: instrument-name is carried from <score-instrument>;
+    # B9's parts add their instrument names, 177088 -> 177425 (+337 bytes).
+    assert len(payload) == 177425, (
+        f"B9 roll is {len(payload)} bytes, pinned at 177425 — drift is a review"
     )
 
     # The text is actually in the payload, not merely tolerated by the codec.

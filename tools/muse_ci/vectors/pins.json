@@ -2,9 +2,9 @@
   "format": "muse-ci-pins-v1",
   "vectors": {
     "bach-bwv227.1": {
-      "canonical_bytes": 40189,
+      "canonical_bytes": 40229,
       "ru": "bach-bwv227.1.ru",
-      "sha256": "12e6798fa192529e7ae55ebf095a687a6d4ce32f9ff0d349aebb00ba6eede18d",
+      "sha256": "e7bf3275a98bb390a6fbb3e5a58594fddd0642b9ca5378015914bf68727f4b22",
       "source": "corpus/bach/bwv227.1.mxl"
     },
     "bach-bwv227.11": {
@@ -14,9 +14,9 @@
       "source": "corpus/bach/bwv227.11.mxl"
     },
     "bach-bwv227.3": {
-      "canonical_bytes": 54480,
+      "canonical_bytes": 54530,
       "ru": "bach-bwv227.3.ru",
-      "sha256": "d2df59a67a1a748d08b96afea6b6a0124be3bf1608da29365ddf2c960d217a46",
+      "sha256": "5386d51b2db1780226a87d62cb1ac4482de68f095019745d0ef8ff7e7ec5aac4",
       "source": "corpus/bach/bwv227.3.mxl"
     },
     "bach-bwv227.7": {
@@ -26,15 +26,15 @@
       "source": "corpus/bach/bwv227.7.mxl"
     },
     "beethoven-sym5-mov1": {
-      "canonical_bytes": 2013010,
+      "canonical_bytes": 2013107,
       "ru": "beethoven-sym5-mov1.ru",
-      "sha256": "a8dcf9a6b8161915a826da4c6fde53c77c7cef86fe884b8fa6877094a8a0a1c2",
+      "sha256": "132aad324b2541f4e1fb7147715a1199b0d5e0221b7fb8c1867846d0df701948",
       "source": "corpus/beethoven/beethoven-sym5-mov1.xml"
     },
     "beethoven-sym9": {
-      "canonical_bytes": 35982766,
+      "canonical_bytes": 35983172,
       "ru": "beethoven-sym9.ru",
-      "sha256": "1978bad3d782c21756cd11802a97412eac58d85256c1a5f01b80a652973c88dd",
+      "sha256": "15e20508eda4be631149d9d127ee4292e28554a811b84eb9d5ea56427c5c27f2",
       "source": "corpus/beethoven/beethoven-sym9.xml"
     },
     "byrd-1-kyrie": {
@@ -86,9 +86,9 @@
       "source": "corpus/allen/clinton-st.mid"
     },
     "schubert-d810": {
-      "canonical_bytes": 3809779,
+      "canonical_bytes": 3809799,
       "ru": "schubert-d810.ru",
-      "sha256": "07c77f22aee1227a1482ab32df21189752536288822c98ac44db952889a4b2ec",
+      "sha256": "2a1843109c380e764031427d47b0cb96d525c7930e69b70e795c1513ddbcdcef",
       "source": "corpus/schubert/death-and-the-maiden.mxl"
     }
   }

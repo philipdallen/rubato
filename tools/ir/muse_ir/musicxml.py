@@ -180,7 +180,13 @@ def _score_part_index(root: ET.Element):
     for sp in _children(part_list, "score-part"):
         pid = sp.attrib.get("id")
         name = _text(sp, "part-name") or pid
-        inst = Instrument(name=_text(sp, "instrument-name"))
+        inst_name = _text(sp, "instrument-name")
+        if inst_name is None:
+            for si in _children(sp, "score-instrument"):
+                inst_name = _text(si, "instrument-name")
+                if inst_name is not None:
+                    break
+        inst = Instrument(name=inst_name)
         index[pid] = (name, inst)
     return index
 

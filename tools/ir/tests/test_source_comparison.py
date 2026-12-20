@@ -2,7 +2,7 @@
 
 import mido
 
-from muse_ir import coverage, comparison
+from muse_ir import coverage, comparison, load_musicxml
 from muse_ir.comparison import compare_corpus, compare_source
 
 from conftest import CORPUS_ROOT
@@ -45,18 +45,34 @@ def test_clean_musicxml_source_leaves_no_untraced_constructs(tmp_path):
 
 
 def test_read_musicxml_construct_not_carried_is_reported(tmp_path):
-    # Instrument name sits in its standard score-instrument position, which the
-    # parser does not read, so no Instrument.name reaches the IR.
-    xml = SCORE.replace(
-        "<part-name>Flute</part-name></score-part>",
-        "<part-name>Flute</part-name>"
-        "<score-instrument id=\"P1-I1\"><instrument-name>Flute</instrument-name>"
-        "</score-instrument></score-part>",
-    )
+    # <sound> without a tempo attribute is classified read, but only its tempo
+    # attribute is carried into the IR, so it leaves no trace.
+    xml = SCORE.replace("</measure>", '<sound dynamics="80"/></measure>')
     path = tmp_path / "dropped.musicxml"
     path.write_text(xml)
     report = compare_source(str(path))
-    assert report["untraced"] == ["instrument-name"]
+    assert "sound" in report["read"]
+    assert report["untraced"] == ["sound"]
+
+
+def test_instrument_name_is_carried_in_standard_and_direct_positions(tmp_path):
+    direct = (
+        "<part-name>Flute</part-name>"
+        "<instrument-name>Flute</instrument-name></score-part>"
+    )
+    standard = (
+        "<part-name>Flute</part-name>"
+        "<score-instrument id=\"P1-I1\"><instrument-name>Flute</instrument-name>"
+        "</score-instrument></score-part>"
+    )
+    for label, replacement in (("standard", standard), ("direct", direct)):
+        path = tmp_path / f"{label}.musicxml"
+        path.write_text(
+            SCORE.replace("<part-name>Flute</part-name></score-part>", replacement)
+        )
+        work = load_musicxml(str(path))
+        assert work.parts[0].instrument.name == "Flute"
+        assert compare_source(str(path))["untraced"] == []
 
 
 def test_dropped_midi_lyric_is_reported(tmp_path):
@@ -79,17 +95,19 @@ def test_dropped_midi_lyric_is_reported(tmp_path):
     assert report["untraced"] == ["lyrics"]
 
 
-def test_real_corpus_comparison_scans_and_reports_known_gap():
+def test_real_corpus_comparison_finds_no_untraced_constructs():
     reports = compare_corpus(CORPUS_ROOT)
     assert reports
     assert {r["format"] for r in reports} == {"musicxml", "midi"}
-    unexpected = [
-        (r["source"], r["untraced"])
-        for r in reports
-        if set(r["untraced"]) - {"instrument-name"}
-    ]
-    assert unexpected == [], f"unexpected untraced read constructs: {unexpected}"
-    gaps = [r for r in reports if r["untraced"]]
-    assert gaps, "expected the known instrument-name gap to surface"
-    assert all(r["untraced"] == ["instrument-name"] for r in gaps)
-    assert {r["format"] for r in gaps} == {"musicxml"}
+    bad = [(r["source"], r["untraced"]) for r in reports if r["untraced"]]
+    assert bad == [], f"untraced read constructs: {bad}"
+    by_source = {r["source"]: r for r in reports}
+    for source in (
+        "bach/bwv227.1.mxl",
+        "bach/bwv227.3.mxl",
+        "beethoven/beethoven-sym5-mov1.xml",
+        "beethoven/beethoven-sym9.xml",
+        "schubert/death-and-the-maiden.mxl",
+    ):
+        assert "instrument-name" in by_source[source]["read"]
+        assert by_source[source]["untraced"] == []

@@ -71,9 +71,9 @@ compare_source("corpus/bach/bwv227.1.mxl")  # {format, read, untraced}
 untraced = [r for r in compare_corpus() if r["untraced"]]
 ```
 
-On the current corpus, every read construct leaves a trace except
-`instrument-name`, which the classifier marks read but the parser does not
-carry from its standard `<score-instrument>` position (five MusicXML works).
+On the current corpus every read construct leaves a trace. `instrument-name`
+is carried from its standard `<score-instrument>` position as well as a direct
+`<score-part>` child.
 
 ## Fidelity contract
 
@@ -108,6 +108,6 @@ pip install -r tools/ir/requirements.txt
 cd tools/ir && python -m pytest
 ```
 
-143 tests: corpus known-answer conformance (all five works), source-construct
+144 tests: corpus known-answer conformance (all five works), source-construct
 coverage and source-vs-decoded comparison, MusicXML/MIDI unit tests, model
-invariant tests. The full suite runs in ~23 s, Beethoven 9 included.
+invariant tests. The full suite runs in ~25 s, Beethoven 9 included.

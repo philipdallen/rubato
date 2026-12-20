@@ -50,8 +50,9 @@ SHA and each reproducible by a reader.
   The reader compares the reported works against the registry in
   `tools/muse_chain/` and confirms no work is skipped or budget-excluded.
 - **Currently:** PARTIAL — the chain is green and B9 verifies at
-  recall=precision=1.0, but the gate is IR-relative; the source-comparison
-  closure is not yet the check (see §G2 gap below).
+  recall=precision=1.0, but the gate is IR-relative; the construct-level
+  source-vs-decoded comparison is in place, and value-level closure is not
+  yet the check (see §G2 gap below).
 
 ### G3 — One corpus work passes the pre-registered listening rubric
 
@@ -148,15 +149,35 @@ read is a documented, enumerated exclusion — not a silent one.
 **First slice in place:** `tools/ir/muse_ir/coverage.py` enumerates the
 constructs in each corpus source and flags any tag or MIDI message type not
 in the parser's read set or its documented exclusion catalogue. The fast
-suite runs the audit over the corpus. The source-vs-decoded comparison itself
-is still open.
+suite runs the audit over the corpus.
+
+**Second slice in place:** `tools/ir/muse_ir/comparison.py` decodes each
+corpus source and checks every construct the classifier marks as read against
+the decoded IR. A read construct is traced when the IR carries a field derived
+from it, or when the parser records an explicit warning in
+`Work.meta.warnings` for a warned construct (`<metronome>`, `<senza-misura>`);
+documented exclusions are skipped. On the current corpus (15 sources: 8
+MusicXML, 7 MIDI) every read construct leaves a trace except one gap:
+`instrument-name` is classified read but is not carried from its standard
+position inside the excluded `<score-instrument>` container in five MusicXML
+works (Bach BWV 227.1 and 227.3, Beethoven 5 and 9, Schubert). The comparison
+reports that gap; it does not fix it. The fast suite scans the corpus and pins
+the known gap.
+
+**Still open for G2:** value-level comparison (source values matched against
+decoded values, not presence only); attribute-level checks (`<sound>`
+attributes other than tempo, `<offset>`/`<backup>`/`<forward>` timing effects,
+metronome tempo against `<sound tempo>`); and the decision on the exposed
+`instrument-name` gap (read it from `<score-instrument>` or move it to the
+exclusion catalogue). G2 stays PARTIAL until the chain diffs decoded output
+against the source for every read construct.
 
 ## Current state (2026-11-01)
 
 | Gate | State | Evidence |
 |---|---|---|
 | G1 spec frozen v1.0 | FAIL | `FORMAT_SPEC.md` is v0; TRL 2 (`status/trl.json`) |
-| G2 source-lossless chain | PARTIAL | chain green (IR-relative); source-level closure open |
+| G2 source-lossless chain | PARTIAL | chain green (IR-relative); construct-level source check in place, value-level closure open |
 | G3 listening rubric | FAIL | no verdict record exists |
 
 ## Open items this protocol leaves to a human

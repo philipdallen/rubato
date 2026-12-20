@@ -15,12 +15,14 @@ as untraced. For `<offset>`, `<backup>` and `<forward>`, the check also
 verifies the timing effect against decoded ticks: offsets shift direction
 marks, and backups/forwards move the note and direction timeline. Key-signature
 values (tick, fifths, mode) and meter values (tick, beats, beat-type) are
-compared against the decoded maps for both formats. Other value-level
-comparison stays open.
+compared against the decoded maps for both formats. MusicXML dynamics marks
+(tick, text) are compared against each decoded part's dynamics list. Other
+value-level comparison stays open.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 import glob
 import os
 
@@ -499,6 +501,80 @@ def _midi_meter_mismatches(path, work) -> list:
     ]
 
 
+def _musicxml_dynamics_mismatches(root, work) -> list:
+    """Check MusicXML dynamics marks (tick, text) against decoded parts."""
+    ppq = work.meta.ppq
+    decoded_parts = {p.id: p for p in work.parts}
+    mismatches = []
+    for part_el in _children(root, "part"):
+        pid = part_el.attrib.get("id")
+        decoded = decoded_parts.get(pid)
+        if decoded is None:
+            continue
+        divisions = None
+        cursor = 0
+        source_marks = []
+
+        def to_ticks(value):
+            return value * (ppq // divisions)
+
+        for measure in _children(part_el, "measure"):
+            for el in measure:
+                tag = _local(el.tag)
+                if tag == "attributes":
+                    div_el = _child(el, "divisions")
+                    if div_el is not None and div_el.text:
+                        divisions = int(div_el.text.strip())
+                elif tag == "direction":
+                    tick = cursor
+                    off = _child(el, "offset")
+                    if off is not None and off.text and off.text.strip():
+                        tick += to_ticks(int(off.text.strip()))
+                    for dt in _children(el, "direction-type"):
+                        for sub in dt:
+                            if _local(sub.tag) == "dynamics":
+                                text = "".join(
+                                    (
+                                        _local(d.tag)
+                                        if _local(d.tag) != "other-dynamics"
+                                        else (d.text or "")
+                                    )
+                                    for d in sub
+                                )
+                                source_marks.append((tick, text))
+                elif tag == "note":
+                    is_chord = _child(el, "chord") is not None
+                    is_grace = _child(el, "grace") is not None
+                    duration = 0
+                    if not is_grace:
+                        dur = _child(el, "duration")
+                        if dur is not None and dur.text:
+                            duration = to_ticks(int(dur.text.strip()))
+                    if not is_chord:
+                        cursor += duration
+                elif tag == "backup":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor -= to_ticks(int(dur.text.strip()))
+                elif tag == "forward":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor += to_ticks(int(dur.text.strip()))
+        source_marks.sort()
+        decoded_marks = sorted((d.tick, d.text) for d in decoded.dynamics)
+        if source_marks != decoded_marks:
+            missing = sorted(
+                (Counter(source_marks) - Counter(decoded_marks)).elements()
+            )
+            extra = sorted(
+                (Counter(decoded_marks) - Counter(source_marks)).elements()
+            )
+            mismatches.append(
+                f"{pid}: dynamics differ: missing {missing}, extra {extra}"
+            )
+    return mismatches
+
+
 def compare_source(path) -> dict:
     """Compare read source constructs against the decoded IR for one file."""
     audit = coverage.audit_source(path)  # reuse the coverage classifier
@@ -539,9 +615,11 @@ def compare_source(path) -> dict:
         for attr in audit["unclassified_attributes"]:
             untraced.add(attr)
         timing_mismatches = _musicxml_timing_mismatches(root, work)
-        value_mismatches = _musicxml_key_mismatches(
-            root, work
-        ) + _musicxml_meter_mismatches(root, work)
+        value_mismatches = (
+            _musicxml_key_mismatches(root, work)
+            + _musicxml_meter_mismatches(root, work)
+            + _musicxml_dynamics_mismatches(root, work)
+        )
     else:
         read = set(audit["constructs"]) & coverage.MIDI_READ
         work = load_midi(path)

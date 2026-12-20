@@ -225,6 +225,78 @@ def test_midi_wrong_key_signature_value_is_reported(tmp_path, monkeypatch):
     ]
 
 
+def test_meter_values_match_source(tmp_path):
+    xml = SCORE.replace(
+        "</measure>",
+        "<attributes><time><beats>3</beats><beat-type>4</beat-type></time>"
+        "</attributes></measure>",
+    )
+    path = tmp_path / "meters.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    # The first note ends at tick 4; the new 3/4 starts there.
+    assert sorted(work.maps.meter) == [(0, 4, 4), (4, 3, 4)]
+    assert compare_source(str(path))["value_mismatches"] == []
+
+
+def test_wrong_meter_value_is_reported(tmp_path, monkeypatch):
+    path = tmp_path / "wrong-meter.musicxml"
+    path.write_text(SCORE)
+    work = load_musicxml(str(path))
+    work.maps.meter = [(0, 3, 4)]
+    monkeypatch.setattr(comparison, "load_musicxml", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "meter map differs: missing [(0, 4, 4)], extra [(0, 3, 4)]"
+    ]
+
+
+def test_midi_meter_values_match_source(tmp_path):
+    mid = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    mid.tracks.append(track)
+    track.append(mido.MetaMessage("time_signature", numerator=4, denominator=4, time=0))
+    track.append(mido.Message("note_on", note=60, velocity=80, time=0))
+    track.append(mido.Message("note_off", note=60, velocity=0, time=480))
+    track.append(mido.MetaMessage("time_signature", numerator=3, denominator=4, time=0))
+    path = tmp_path / "meters.mid"
+    mid.save(str(path))
+    work = load_midi(str(path))
+    assert sorted(work.maps.meter) == [(0, 4, 4), (480, 3, 4)]
+    assert compare_source(str(path))["value_mismatches"] == []
+
+
+def test_midi_wrong_meter_value_is_reported(tmp_path, monkeypatch):
+    mid = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    mid.tracks.append(track)
+    track.append(mido.MetaMessage("time_signature", numerator=3, denominator=4, time=0))
+    track.append(mido.Message("note_on", note=60, velocity=80, time=0))
+    track.append(mido.Message("note_off", note=60, velocity=0, time=480))
+    path = tmp_path / "wrong-meter.mid"
+    mid.save(str(path))
+    work = load_midi(str(path))
+    work.maps.meter = [(0, 4, 4)]
+    monkeypatch.setattr(comparison, "load_midi", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "meter map differs: missing [(0, 3, 4)], extra [(0, 4, 4)]"
+    ]
+
+
+def test_midi_missing_time_signature_uses_default_without_mismatch(tmp_path):
+    mid = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    mid.tracks.append(track)
+    track.append(mido.Message("note_on", note=60, velocity=80, time=0))
+    track.append(mido.Message("note_off", note=60, velocity=0, time=480))
+    path = tmp_path / "default-meter.mid"
+    mid.save(str(path))
+    work = load_midi(str(path))
+    assert work.maps.meter == [(0, 4, 4)]
+    assert compare_source(str(path))["value_mismatches"] == []
+
+
 def test_instrument_name_is_carried_in_standard_and_direct_positions(tmp_path):
     direct = (
         "<part-name>Flute</part-name>"

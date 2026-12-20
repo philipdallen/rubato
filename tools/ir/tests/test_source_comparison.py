@@ -91,6 +91,77 @@ def test_unlisted_sound_attribute_is_reported(tmp_path):
     ]
 
 
+def test_offset_shifts_direction_mark_tick(tmp_path):
+    xml = SCORE.replace(
+        "<direction><direction-type><dynamics><f/></dynamics></direction-type></direction>",
+        "<direction><direction-type><dynamics><f/></dynamics></direction-type>"
+        "<offset>2</offset></direction>",
+    )
+    path = tmp_path / "offset.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    assert [d.tick for d in work.parts[0].dynamics] == [2]
+    report = compare_source(str(path))
+    assert report["untraced"] == []
+    assert report["timing_mismatches"] == []
+
+
+def test_offset_shifts_sound_tempo_mark(tmp_path):
+    xml = SCORE.replace(
+        "</measure>",
+        "<direction><direction-type><words>rit.</words></direction-type>"
+        '<offset>1</offset><sound tempo="120"/></direction></measure>',
+    )
+    path = tmp_path / "offset-tempo.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    # The measure's existing note ends at tick 4; <offset>1</offset> shifts
+    # the tempo mark to tick 5.
+    assert (5, 120000) in work.maps.tempo
+    assert compare_source(str(path))["timing_mismatches"] == []
+
+
+def test_backup_and_forward_shift_note_onsets(tmp_path):
+    xml = SCORE.replace(
+        "</measure>",
+        '<note><pitch><step>C</step><octave>5</octave></pitch>'
+        "<duration>2</duration><voice>1</voice></note>"
+        "<backup><duration>2</duration></backup>"
+        "<forward><duration>1</duration></forward>"
+        '<note><pitch><step>E</step><octave>4</octave></pitch>'
+        "<duration>1</duration><voice>2</voice></note></measure>",
+    )
+    path = tmp_path / "timing.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    # Existing note ends at 4; C5 ends at 6; <backup>2</backup> returns to
+    # 4; <forward>1</forward> moves to 5 for E4.
+    assert sorted(n.onset for n in work.parts[0].notes) == [0, 4, 5]
+    report = compare_source(str(path))
+    assert report["untraced"] == []
+    assert report["timing_mismatches"] == []
+
+
+def test_dropped_timing_effect_is_reported(tmp_path, monkeypatch):
+    xml = SCORE.replace(
+        "</measure>",
+        '<note><pitch><step>C</step><octave>5</octave></pitch>'
+        "<duration>2</duration><voice>1</voice></note>"
+        "<backup><duration>2</duration></backup>"
+        '<note><pitch><step>E</step><octave>4</octave></pitch>'
+        "<duration>2</duration><voice>2</voice></note></measure>",
+    )
+    path = tmp_path / "dropped-timing.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    for note in work.parts[0].notes:
+        if note.pitch == 64:
+            note.onset = 6  # as if <backup> had been ignored
+    monkeypatch.setattr(comparison, "load_musicxml", lambda p: work)
+    report = compare_source(str(path))
+    assert any("<backup>/<forward> note onsets differ" in m for m in report["timing_mismatches"])
+
+
 def test_instrument_name_is_carried_in_standard_and_direct_positions(tmp_path):
     direct = (
         "<part-name>Flute</part-name>"
@@ -136,6 +207,11 @@ def test_real_corpus_comparison_finds_no_untraced_constructs():
     assert reports
     assert {r["format"] for r in reports} == {"musicxml", "midi"}
     bad = [(r["source"], r["untraced"]) for r in reports if r["untraced"]]
+    timing_bad = [
+        (r["source"], r["timing_mismatches"])
+        for r in reports
+        if r["timing_mismatches"]
+    ]
     # Also confirm the corpus has non-tempo <sound> attributes that the audit
     # treats as documented exclusions rather than silent drops.
     audit = {r["source"]: r for r in coverage.audit_corpus(CORPUS_ROOT)}
@@ -144,6 +220,7 @@ def test_real_corpus_comparison_finds_no_untraced_constructs():
     assert "sound@dynamics" in audit["beethoven/beethoven-sym5-mov1.xml"]["attributes"]
     assert "sound@fine" in audit["schubert/death-and-the-maiden.mxl"]["attributes"]
     assert bad == [], f"untraced read constructs: {bad}"
+    assert timing_bad == [], f"timing mismatches: {timing_bad}"
     by_source = {r["source"]: r for r in reports}
     for source in (
         "bach/bwv227.1.mxl",

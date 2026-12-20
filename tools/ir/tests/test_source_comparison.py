@@ -284,6 +284,52 @@ def test_midi_wrong_meter_value_is_reported(tmp_path, monkeypatch):
     ]
 
 
+def test_dynamics_marks_match_source(tmp_path):
+    xml = SCORE.replace(
+        "</measure>",
+        "<direction><direction-type><dynamics><sf/><f/></dynamics>"
+        "</direction-type><offset>1</offset></direction>"
+        "<direction><direction-type><dynamics>"
+        "<other-dynamics>sempre p</other-dynamics></dynamics>"
+        "</direction-type></direction></measure>",
+    )
+    path = tmp_path / "dynamics.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    # The note ends at tick 4; <offset>1</offset> places the first mark at
+    # tick 5, and the second mark follows at tick 4.
+    assert sorted((d.tick, d.text) for d in work.parts[0].dynamics) == [
+        (0, "f"),
+        (4, "sempre p"),
+        (5, "sff"),
+    ]
+    assert compare_source(str(path))["value_mismatches"] == []
+
+
+def test_wrong_dynamics_text_is_reported(tmp_path, monkeypatch):
+    path = tmp_path / "wrong-dynamics.musicxml"
+    path.write_text(SCORE)
+    work = load_musicxml(str(path))
+    work.parts[0].dynamics[0].text = "p"
+    monkeypatch.setattr(comparison, "load_musicxml", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "P1: dynamics differ: missing [(0, 'f')], extra [(0, 'p')]"
+    ]
+
+
+def test_dropped_dynamics_mark_is_reported(tmp_path, monkeypatch):
+    path = tmp_path / "dropped-dynamics.musicxml"
+    path.write_text(SCORE)
+    work = load_musicxml(str(path))
+    work.parts[0].dynamics = []
+    monkeypatch.setattr(comparison, "load_musicxml", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "P1: dynamics differ: missing [(0, 'f')], extra []"
+    ]
+
+
 def test_midi_missing_time_signature_uses_default_without_mismatch(tmp_path):
     mid = mido.MidiFile(ticks_per_beat=480)
     track = mido.MidiTrack()

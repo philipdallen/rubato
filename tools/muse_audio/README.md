@@ -54,7 +54,9 @@ D20: WAVs only cross the boundary. Mockups never leave the pipeline.
   the muse_sample VSCO 2 CE pools (needs the sample root, via argument
   or `RUBATO_SAMPLE_ROOT`). Returns `(duration_sec, notes, sha256,
   library)`.
-- `write_manifest(results, out_dir=...) -> path`
+- `write_manifest(results, out_dir=..., published=()) -> path`
+  (`published` lists WAVs actually served with the site; empty by default
+  because rendered WAVs stay session-local and Pages copies only the manifest)
 - `AUDIO_DIR` (docs/audio), `RenderResult` dataclass
 
 ## Dependencies

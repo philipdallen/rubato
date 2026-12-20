@@ -11,9 +11,10 @@ from .rehearse import (  # noqa: F401
     compile_directive,
     dry_run,
     commit_directive,
+    describe_directive,
 )
 
 __all__ = [
     "DirectiveError", "parse_directive", "compile_directive",
-    "dry_run", "commit_directive",
+    "dry_run", "commit_directive", "describe_directive",
 ]

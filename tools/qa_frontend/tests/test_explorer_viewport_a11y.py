@@ -24,6 +24,7 @@ DOCS = os.path.join(REPO, "docs")
 
 MOBILE = {"width": 375, "height": 667}
 DESKTOP = {"width": 1280, "height": 800}
+EXPECTED_WORKS = 15
 
 
 @pytest.fixture(scope="module")
@@ -56,7 +57,7 @@ def test_mobile_no_horizontal_overflow(server, session):
 def test_mobile_list_populates_and_rows_tap(server, session):
     page = _goto(server, session, MOBILE)
     rows = page.locator(".work-row")
-    assert rows.count() == 13
+    assert rows.count() == EXPECTED_WORKS
     rows.first.click()
     assert page.locator(".detail").count() == 1
 

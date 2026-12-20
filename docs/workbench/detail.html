@@ -22,6 +22,12 @@
   pre { overflow-x:auto; max-width:100%; font-size:.75rem; line-height:1.35; color:#a5d6ff; }
   .probe { display:flex; justify-content:space-between; padding:.25rem 0; font-size:.8rem; border-bottom:1px dashed #21262d; }
   .probe:last-child { border-bottom:none; }
+  /* Growth rows at phone width: long trait names and verdicts collide when
+     they share one line, so wrap the verdict under the trait with a gap. */
+  @media (max-width: 480px) {
+    .growth .probe { flex-wrap:wrap; gap:.2rem .6rem; }
+    .growth .probe > span:last-child { margin-left:auto; text-align:right; }
+  }
   .pass { color:#3fb950; }
   .fail { color:#f85149; }
   .warn { color:#d29922; }
@@ -38,7 +44,7 @@
   .probe-detail summary { cursor:pointer; color:#58a6ff; font-size:.78rem; }
   .probe-detail table { margin-top:.4rem; }
   audio { width:100%; height:36px; }
-  .audio-note { color:#8b949e; font-size:.75rem; margin:.3rem 0 0; }
+  .audio-note { color:#8b949e; font-size:.75rem; margin:.3rem 0 0; overflow-wrap:anywhere; }
   .rev { margin-bottom:.8rem; }
   .rev:last-child { margin-bottom:0; }
   .rev-head { display:flex; gap:.6rem; align-items:baseline; margin-bottom:.2rem; }
@@ -82,6 +88,21 @@
   .site-nav a { color:#58a6ff; text-decoration:none; }
   .site-nav a:hover { text-decoration:underline; }
   .site-nav .sn-root { color:#f0f6fc; font-weight:bold; margin-right:auto; }
+
+  /* Phone tap targets: 44x44 px floor via padding/min-height; desktop unchanged. */
+  @media (max-width: 560px) {
+    .site-nav { align-items: stretch; gap: .35rem .6rem; }
+    .site-nav a { display: inline-flex; align-items: center; justify-content: center;
+      min-height: 44px; min-width: 44px; padding: 0 .4rem; box-sizing: border-box; }
+    .rev-jump { align-items: stretch; gap: .35rem .5rem; }
+    .rev-jump a { display: inline-flex; align-items: center; justify-content: center;
+      min-height: 44px; padding: .3rem .7rem; box-sizing: border-box; }
+    .controls { flex-wrap: wrap; }
+    .controls select, .controls button { min-height: 44px; padding: .5rem .8rem; box-sizing: border-box; }
+    .wb-rev summary, .probe-detail summary { min-height: 44px; padding: .85rem 0; line-height: 1.4; box-sizing: border-box; }
+    .rehearse-actions button { min-height: 44px; min-width: 44px; padding: .55rem .9rem; box-sizing: border-box; }
+    audio { min-height: 44px; }
+  }
 </style>
 </head>
 <body>
@@ -175,7 +196,10 @@ function probePanel(probes, workId) {
       rows += `<div class="probe"><span>budget: ${c.param}</span><span class="${cls}">${txt}</span></div>`;
     }
   }
-  if (P.coverage) rows += `<div class="probe"><span>variation coverage</span><span>${P.coverage.exercised}/${P.coverage.total || 0}</span></div>`;
+  if (P.coverage) {
+    const covTotal = P.coverage.variation_points ?? P.coverage.total ?? 0;
+    rows += `<div class="probe"><span>variation coverage</span><span>${P.coverage.exercised}/${covTotal}</span></div>`;
+  }
   if (P.determinism) rows += `<div class="probe"><span>determinism</span><span class="${P.determinism.stable ? 'pass' : 'fail'}">${P.determinism.stable ? 'stable' : 'unstable'}</span></div>`;
   if (P.fidelity_guard) rows += `<div class="probe"><span>score fidelity</span><span class="${P.fidelity_guard.fidelity ? 'pass' : 'fail'}">${P.fidelity_guard.fidelity ? 'clean' : 'deviation'}</span></div>`;
   const delta = P.delta_curves && P.delta_curves.parts ? P.delta_curves.parts : {};
@@ -191,24 +215,97 @@ function probePanel(probes, workId) {
   </div>`;
 }
 
-function audioPanel(workId, audio) {
-  const revs = audio && audio.works && audio.works[workId];
-  if (!revs) {
-    return `<div class="card"><h3>Audio</h3>
-      <audio controls preload="none" src="/audio/${workId}.wav"
-        onerror="this.parentElement.querySelector('.audio-note').textContent='not rendered yet — render with tools/muse_play'"></audio>
-      <p class="audio-note"></p>
-    </div>`;
+// Audio WAVs are session-local (docs/audio/README.md): the manifest lists
+// rendered files, but Pages publishes only the manifest. Its `published`
+// list names the WAVs actually served with the site, so never request an
+// unpublished file: show the fallback note instead. Files marked published
+// are still probed first so a missing file gets the fallback note instead of
+// a dead <audio> control.
+const AUDIO_NOTE = 'audio file not available on this page — rendered audio is session-local; generate it locally with tools/muse_audio (see docs/audio/README.md)';
+const WORK_AUDIO_NOTE = 'no audio file for this work is on this page — rendered audio is session-local; generate it locally with tools/muse_play';
+
+// Probe audio files in a Worker: a missing WAV still logs a 404 in the page
+// console when fetched directly, and the page must stay error-free. The
+// worker reports only whether each file exists; missing files get the
+// fallback note instead of a dead <audio> control.
+let audioProbeWorker = null;
+let audioProbeSeq = 0;
+const audioProbePending = new Map();
+
+function getAudioProbeWorker() {
+  if (audioProbeWorker) return audioProbeWorker;
+  const src = `
+    self.onmessage = async (e) => {
+      const { id, url } = e.data;
+      try {
+        const r = await fetch(url, { method: 'HEAD' });
+        self.postMessage({ id, ok: r.ok });
+      } catch (err) {
+        self.postMessage({ id, ok: false });
+      }
+    };
+  `;
+  try {
+    audioProbeWorker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+  } catch (e) {
+    audioProbeWorker = null;
+    return null;
   }
-  const players = Object.entries(revs).map(([label, info]) => `
+  audioProbeWorker.onmessage = (e) => {
+    const { id, ok } = e.data;
+    const resolve = audioProbePending.get(id);
+    if (resolve) { audioProbePending.delete(id); resolve(ok); }
+  };
+  audioProbeWorker.onerror = () => {
+    for (const resolve of audioProbePending.values()) resolve(false);
+    audioProbePending.clear();
+  };
+  return audioProbeWorker;
+}
+
+function audioExists(src) {
+  const worker = getAudioProbeWorker();
+  if (!worker) return Promise.resolve(false);
+  const id = ++audioProbeSeq;
+  return new Promise((resolve) => {
+    audioProbePending.set(id, resolve);
+    worker.postMessage({ id, url: new URL(src, location.href).href });
+  });
+}
+
+async function audioPanel(workId, audio) {
+  const revs = audio && audio.works && audio.works[workId];
+  const published = new Set((audio && audio.published) || []);
+  if (!revs) {
+    const file = workId + ".wav";
+    const src = "/audio/" + file;
+    const ok = published.has(file) ? await audioExists(src) : false;
+    const player = ok
+      ? `<audio controls preload="none" src="${src}"
+        onerror="this.parentElement.querySelector('.audio-note').textContent='${WORK_AUDIO_NOTE}'"></audio>`
+      : '';
+    const note = ok ? '' : WORK_AUDIO_NOTE;
+    return `<div class="card"><h3>Audio</h3>${player}<p class="audio-note">${note}</p></div>`;
+  }
+  const entries = Object.entries(revs);
+  const present = await Promise.all(entries.map(([, info]) =>
+    published.has(info.file) ? audioExists("/audio/" + info.file) : false));
+  const players = entries.map(([label, info], i) => {
+    const src = "/audio/" + info.file;
+    const player = present[i]
+      ? `<audio controls preload="none" src="${src}"
+        onerror="this.closest('.rev').querySelector('.audio-note').textContent='${AUDIO_NOTE}'"></audio>`
+      : '';
+    const note = present[i] ? '' : AUDIO_NOTE;
+    return `
     <div class="rev">
       <div class="rev-head"><span class="rev-label">${label}</span>
         <span class="tag">${info.origin}</span>
         <span class="rev-meta">${info.duration_sec}s · ${info.notes} notes</span></div>
-      <audio controls preload="none" src="/audio/${info.file}"
-        onerror="this.closest('.rev').querySelector('.audio-note').textContent='not rendered in this session — regenerate: tools/muse_audio (see docs/audio/README.md)'"></audio>
-      <p class="audio-note"></p>
-    </div>`).join('');
+      ${player}
+      <p class="audio-note">${note}</p>
+    </div>`;
+  }).join('');
   return `<div class="card"><h3>Audio — seed revisions</h3>${players}</div>`;
 }
 
@@ -220,7 +317,7 @@ function growthPanel(workId, data) {
       (info.from ? ` (${info.from} → ${info.to})` : '');
     return `<div class="probe"><span>${trait}</span><span class="${cls}">${info.verdict}${detail}</span></div>`;
   }).join('');
-  return `<div class="card"><h3>Growth (${data.compare})</h3>${rows}
+  return `<div class="card growth"><h3>Growth (${data.compare})</h3>${rows}
     <p class="note">per-trait verdicts from the distiller's iteration compare</p></div>`;
 }
 
@@ -337,10 +434,12 @@ async function loadGrowth(workId) {
 }
 
 async function main() {
-  const works = await loadJSON('data/works.json');
   const container = document.getElementById('works');
-  const seedIndex = await loadJSON('data/seeds/index.json') || { seeds: [] };
-  const audio = await loadJSON('/audio/manifest.json');
+  const [seedIndexDoc, audio] = await Promise.all([
+    loadJSON('data/seeds/index.json'),
+    loadJSON('/audio/manifest.json'),
+  ]);
+  const seedIndex = seedIndexDoc || { seeds: [] };
 
   // era filter + refresh controls
   const controls = document.createElement('div');
@@ -378,41 +477,62 @@ function slug(s) { return String(s).replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-
     container.innerHTML = '';
     const jumps = [];
     const seenWork = new Set();
-    // Growth is a per-work artifact (one compare), not per revision; cache it
-    // so the card renders once, under the first revision of each work (#389).
-    const growthByWork = {};
-    for (let i =  0; i < idx.seeds.length; i++) { const entry = idx.seeds[i]; const label = revisionLabel(entry.file); const open = (i === 0 ? " open" : "");
+    const entries = idx.seeds || [];
+    // Fetch every per-work artifact once and every revision's artifacts in
+    // parallel: one network round of requests instead of a serial chain.
+    const workIds = [...new Set(entries.map(e => e.work_id))];
+    const sharedTasks = workIds.map(async (workId) => {
+      const [growth, directives, audioCard] = await Promise.all([
+        loadSafe(loadGrowth, workId),
+        loadSafe(loadJSON, `data/seeds/${workId}.directives.json`),
+        audioPanel(workId, audio),
+      ]);
+      return [workId, { growth, directives, audioCard }];
+    });
+    const revisionTasks = entries.map(async (entry) => {
+      const [seedText, probes] = await Promise.all([
+        loadSafe(loadText, `data/seeds/${entry.file}`),
+        loadSafe(loadJSON, `data/seeds/${entry.probes}`),
+      ]);
+      return { entry, seedText, probes };
+    });
+    const [sharedList, loaded] = await Promise.all([
+      Promise.all(sharedTasks),
+      Promise.all(revisionTasks),
+    ]);
+    const sharedByWork = Object.fromEntries(sharedList);
+    for (let i = 0; i < loaded.length; i++) {
+      const { entry, seedText, probes } = loaded[i];
+      const label = revisionLabel(entry.file); const open = (i === 0 ? " open" : "");
       // Per-revision anchor id (issue #304); the jump links target these.
       // Sanitized: a work_id carries a dot (bwv227.1), and a dot in an id
       // cannot be reached by a plain CSS selector without escaping.
       const anchorId = `rev-${slug(entry.work_id)}-${label}`;
       jumps.push({ id: anchorId, label: `${entry.work_id} ${label}` });
-      const seedText = await loadSafe(loadText, `data/seeds/${entry.file}`);
       const seed = seedText ? parseSeedYaml(seedText) : null;
-      const probes = await loadSafe(loadJSON, `data/seeds/${entry.probes}`);
-      // Load per work, render on the first revision only (see growthByWork).
-      if (!(entry.work_id in growthByWork)) {
-        growthByWork[entry.work_id] = await loadSafe(loadGrowth, entry.work_id);
-      }
-      const growth = seenWork.has(entry.work_id) ? null : growthByWork[entry.work_id];
-      const directives = await loadSafe(loadJSON, `data/seeds/${entry.work_id}.directives.json`);
+      const shared = sharedByWork[entry.work_id] || {};
+      // Growth is per work; render it once, under the first revision (#389).
+      const firstOfWork = !seenWork.has(entry.work_id);
+      const growth = firstOfWork ? shared.growth : null;
+      const audioCard = firstOfWork ? shared.audioCard : '';
+      const directives = shared.directives;
       const div = document.createElement('div');
       div.className = 'work';
       // Work-level anchor for the corpus tree's `#<file-id>` deep links
       // (docs/index.html). One per work: the first rendered revision wraps
       // the group, later revisions of the same work must not repeat the id.
-      if (!seenWork.has(entry.work_id)) {
+      if (firstOfWork) {
         seenWork.add(entry.work_id);
         div.id = `work-${slug(entry.work_id)}`;
       }
       div.innerHTML = `<details class="wb-rev" id="${anchorId}"${open}><summary>${label}</summary><h2>${entry.work_id} <span class="tag ok">${probes && probes.ok ? 'passing' : 'no probes'}</span></h2>
-        <div class="panel">${seedPanel(seed)}${probePanel(probes, entry.work_id)}${growthPanel(entry.work_id, growth)}${audioPanel(entry.work_id, audio)}</div>
+        <div class="panel">${seedPanel(seed)}${probePanel(probes, entry.work_id)}${growthPanel(entry.work_id, growth)}${audioCard}</div>
         ${rehearsalPanel(entry.work_id, directives, entry.file)}</details>`;
       container.appendChild(div);
       wireRehearsePane(div);
     }
     renderJumps(jumps);
-    if (!idx.seeds.length) {
+    if (!entries.length) {
       container.innerHTML += '<p>No seeds committed yet. The loop: edit → validate → mockup → probe (docs/seed-iteration.md).</p>';
     }
   }

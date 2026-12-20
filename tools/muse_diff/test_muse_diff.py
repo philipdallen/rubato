@@ -64,22 +64,31 @@ class TestScalingExactPath:
 
         Measured on this checkout: linear n=4000 ≈ 5ms, n=8000 ≈ 12ms;
         quadratic n=4000 ≈ 420ms (≈ 80x slower, and ~4x per doubling).
+
+        Timed with process CPU time in interleaved rounds: the fast tier runs
+        suites in parallel on shared runners, and wall-clock time there can
+        inflate one size (CI saw 7.6ms -> 24.4ms, ratio 3.2) even though the
+        work is linear.
         """
         import time
 
-        def timed(n):
-            w = self._big(n)
-            best = None
-            for _ in range(5):  # min-of-5 to damp scheduler noise
-                t0 = time.perf_counter()
-                r = diff(w, w)
-                dt = time.perf_counter() - t0
-                assert r.ok(), f"self-diff failed at n={n}"
-                best = dt if best is None else min(best, dt)
-            return best
+        def once(w, n):
+            t0 = time.process_time()
+            r = diff(w, w)
+            dt = time.process_time() - t0
+            assert r.ok(), f"self-diff failed at n={n}"
+            return dt
 
-        small = timed(4000)
-        large = timed(8000)
+        small_w, large_w = self._big(4000), self._big(8000)
+        once(small_w, 4000)  # warm up imports/caches outside the measurement
+        once(large_w, 8000)
+
+        small = large = None
+        for _ in range(5):  # min-of-5, interleaved to damp scheduler noise
+            s = once(small_w, 4000)
+            l = once(large_w, 8000)
+            small = s if small is None else min(small, s)
+            large = l if large is None else min(large, l)
         assert small > 0, "timing collapsed to zero — cannot measure scaling"
         ratio = large / small
         assert ratio < 3.0, (

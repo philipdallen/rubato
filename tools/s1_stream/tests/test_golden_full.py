@@ -25,6 +25,8 @@ GOLDEN = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "golden"
 # instrumental vectors are byte-identical, which is the evidence that
 # the change is additive rather than a re-encoding.
 VECTORS = {
+    ("allen", "clinton-st.musicxml"): ("allen_clinton-st.json", 32208),
+    ("allen", "clinton-st.mid"): ("allen_clinton-st-mid.json", 28075),
     ("bach", "bwv227.1.mxl"): ("bach_bwv227.1.json", 40189),
     ("bach", "bwv227.3.mxl"): ("bach_bwv227.3.json", 54480),
     ("bach", "bwv227.7.mxl"): ("bach_bwv227.7.json", 48846),
@@ -60,7 +62,7 @@ class TestFullCorpusCoverage:
         corpus = os.path.normpath(os.path.join(GOLDEN, "..", "..", "..", "corpus"))
         on_disk = {
             os.path.relpath(f, corpus)
-            for ext in ("*.xml", "*.mxl", "*.mid")
+            for ext in ("*.xml", "*.musicxml", "*.mxl", "*.mid")
             for f in glob.glob(os.path.join(corpus, "*", ext))
         }
         covered = {os.path.join(*src) for src in VECTORS}

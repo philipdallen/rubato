@@ -105,6 +105,122 @@ def test_no_new_surface_has_zero_overflow_silently(server, session):
     page.close()
 
 
+def test_files_viewer_gets_full_width_at_phone_width(server, session):
+    """files.html: at phone width the fixed 240px tree column must not
+    squeeze the viewer pane; tree and viewer stack and the viewer spans
+    the screen."""
+    page = session.new_page()
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(server.url + "/workbench/files.html", wait_until="networkidle")
+    page.wait_for_selector("#tree .file")
+    geo = page.evaluate("""() => {
+      const rect = s => { const b = document.querySelector(s).getBoundingClientRect();
+        return {top: b.top, bottom: b.bottom, left: b.left, right: b.right, width: b.width}; };
+      return {tree: rect('nav.tree'), main: rect('main'), viewport: innerWidth};
+    }""")
+    assert geo["main"]["width"] >= geo["viewport"] - 2, geo
+    assert geo["tree"]["bottom"] <= geo["main"]["top"] + 1, geo
+    # the list and the viewer both work: clicking a file shows its source
+    page.locator("#tree .file").first.click()
+    page.wait_for_selector("main pre")
+    assert page.evaluate("document.querySelector('main pre').textContent.length") > 0
+    assert page.evaluate(
+        "document.documentElement.scrollWidth - document.documentElement.clientWidth"
+    ) <= 0
+    page.close()
+
+
+TAP_SELECTOR = 'a[href], button, select, input, textarea, summary, [onclick], [role="button"]'
+
+TAP_TARGETS_JS = """(sel) => {
+  const vis = (el) => {
+    const s = getComputedStyle(el);
+    if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  return [...document.querySelectorAll(sel)].filter(vis).map(el => {
+    const r = el.getBoundingClientRect();
+    const label = (el.innerText || el.value || el.getAttribute('aria-label') || el.id || el.tagName).trim();
+    return {el: el.tagName.toLowerCase() + (el.id ? '#' + el.id : ''), label: label.slice(0, 40),
+            w: +r.width.toFixed(1), h: +r.height.toFixed(1)};
+  });
+}"""
+
+TAP_ROUTES = (
+    "/workbench/detail.html",
+    "/workbench/coach.html",
+    "/workbench/files.html",
+    "/workbench/terminal.html",
+)
+
+
+@pytest.mark.parametrize("route", TAP_ROUTES)
+def test_phone_tap_targets_are_at_least_44px(server, session, route):
+    """At phone width every visible control has a 44x44 px tap area."""
+    page = session.new_page()
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(server.url + route, wait_until="networkidle")
+    wait = {
+        "/workbench/detail.html": "#rev-bwv227-1-base",
+        "/workbench/coach.html": "#work-select",
+        "/workbench/files.html": "#tree .file",
+        "/workbench/terminal.html": "#drawer button",
+    }[route]
+    page.wait_for_selector(wait)
+    if route.endswith("detail.html"):
+        page.evaluate("document.querySelectorAll('details.wb-rev').forEach(d => d.open = true)")
+    page.wait_for_timeout(200)
+    targets = page.evaluate(TAP_TARGETS_JS, TAP_SELECTOR)
+    assert targets, route
+    small = [t for t in targets if t["w"] < 44 or t["h"] < 44]
+    assert not small, "%s: controls under 44px at 390px: %s" % (route, small)
+    if route.endswith("files.html"):
+        # the clickable tree rows are controls too (JS property handler)
+        rows = page.evaluate("""() => [...document.querySelectorAll('#tree li')].map(li => {
+            const r = li.getBoundingClientRect();
+            return {label: li.textContent.trim(), w: +r.width.toFixed(1), h: +r.height.toFixed(1)};
+        })""")
+        assert rows and all(r["w"] >= 44 and r["h"] >= 44 for r in rows), rows
+    if route.endswith("detail.html"):
+        # audio player controls (published WAVs) get the same 44px floor
+        h = page.evaluate("""() => {
+            const a = document.createElement('audio');
+            a.controls = true; a.style.width = '300px';
+            document.body.appendChild(a);
+            const h = a.getBoundingClientRect().height;
+            a.remove(); return h;
+        }""")
+        assert h >= 44, h
+    page.close()
+
+
+def test_tap_target_rules_leave_desktop_layout_unchanged(server, session):
+    """The tap-area rules sit in a max-width media query, so desktop sizes
+    and the side-by-side files layout do not change."""
+    page = session.new_page()
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(server.url + "/workbench/detail.html", wait_until="networkidle")
+    page.wait_for_selector("#rev-bwv227-1-base")
+    heights = page.evaluate("""() => ({
+        nav: document.querySelector('.site-nav a').getBoundingClientRect().height,
+        summary: document.querySelector('.wb-rev summary').getBoundingClientRect().height,
+        jump: document.querySelector('#jump a').getBoundingClientRect().height,
+    })""")
+    for key, h in heights.items():
+        assert h < 44, "desktop %s height changed: %.1f" % (key, h)
+    page.goto(server.url + "/workbench/files.html", wait_until="networkidle")
+    page.wait_for_selector("#tree .file")
+    geo = page.evaluate("""() => {
+        const t = document.querySelector('nav.tree').getBoundingClientRect();
+        const m = document.querySelector('main').getBoundingClientRect();
+        return {treeRight: t.right, mainLeft: m.left, mainWidth: m.width};
+    }""")
+    assert geo["treeRight"] <= 241 and geo["mainLeft"] >= 240, geo
+    assert geo["mainWidth"] >= 900, geo
+    page.close()
+
+
 def test_offender_reporting_names_the_cause(server, session):
     """When a page does overflow, the helper must name the element — the #309
     diagnosis had to enumerate offenders by hand."""

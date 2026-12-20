@@ -240,10 +240,10 @@ repo — a claim that survives a search is a candidate, not a finding.
 
 ### A. The container — each member has established prior art
 
-`.mu` is a zip of `manifest.json` + `roll.bin` + `seed.bin` (+ optional
+`.ru` is a zip of `manifest.json` + `roll.bin` + `seed.bin` (+ optional
 `performances/`). Each member maps onto a mature standard elsewhere:
 
-| Prior art | What it provides | What it lacks vs `.mu` |
+| Prior art | What it provides | What it lacks vs `.ru` |
 |---|---|---|
 | **Nanopublications** (RDF named graphs: assertion + provenance + publication-info; signed, citable) | assertion + provenance + manifest as one machine-readable, attributable object | no authored variation space; no executable checks |
 | **RO-Crate 1.3** (research data + metadata + provenance; Workflow RO-Crate) | packaging content with provenance and workflow record | checks live in the pipeline, not the crate |

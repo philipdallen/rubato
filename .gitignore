@@ -4,4 +4,17 @@ __pycache__/
 *.pyc
 .github/README.md
 
+# Local snapshot of the issue queue for `muse_docs lint --check-issues`;
+# a cache, not source. Refresh with `cli.py refresh-issues`.
+tools/muse_docs/issue_cache.json
+
 docs/audio/*.wav
+
+# Wrangler local dev state (R2/cache/D1 sqlite under .wrangler/state)
+**/.wrangler/
+
+# Coaching scratch renders (content-addressed, reproducible on demand)
+docs/workbench/data/renders/
+
+# Clinton St proof artifact render (reproducible: artifacts/clinton-st/build.py)
+artifacts/clinton-st/clinton-st.wav

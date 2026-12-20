@@ -1,5 +1,6 @@
 {
  "format": "muse-audio-manifest-v1",
+ "published": [],
  "works": {
   "bwv227.1": {
    "llm-v2": {

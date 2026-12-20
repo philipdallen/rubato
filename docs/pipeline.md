@@ -70,6 +70,13 @@ comparison the chain diffs on, so a dropped lyric **fails** the chain.
 Treat parser coverage as part of this gate: when a new source construct is
 found, ask whether the IR reads it, not only whether the chain is green.
 
+MIDI lyric meta events (`0x05`) are now read (#451): each lyric event's
+text attaches to the following note as verse-1 lyric, using the existing
+S6 `Note.lyric` field with no syllabic inferred (MIDI carries none). The
+drop-warning is gone and the pin test is inverted into a round-trip test
+over a small synthetic texted fixture. Byrd is untexted, so its parse is
+unchanged. This closes the last lyric path that warned-and-dropped.
+
 ## Phase 2 — Deterministic player (the baseline)
 
 | Task | What it is | Status |
@@ -104,8 +111,10 @@ against S3 — the founder's ear gates quality. Design docs:
 | L4 — Distiller | Mockup → extracted interpretation → seed revision. The learning loop. | **done** (#196 → [tools/muse_distill](../tools/muse_distill/)) |
 
 **Phase 4 done when:** one corpus work, performed by the LLM player, passes
-the founder's by-ear evaluation as a musical performance — a reading worth a
-hall.
+the listening rubric in [launch-protocol.md](launch-protocol.md) §G3 — a
+reading worth a hall, scored by ≥3 independent evaluators against a rubric
+fixed in advance, with the founder's by-ear judgment as one input, not the
+criterion.
 
 ## Phase 5 — The event (the unveiling)
 
@@ -153,7 +162,7 @@ Design docs: [design/w6-b9-scaling.md](design/w6-b9-scaling.md),
 | T1 — Seam S2↔S5 | pack → container member → unpack round-trip, W4-diffed | **done** ([#165](https://github.com/philipdallen/rubato/issues/165), tools/muse_roll/tests/) |
 | T2 — S2 golden fixtures | pinned payload per corpus tier; drift fails byte-exact compare | **done** ([#166](https://github.com/philipdallen/rubato/issues/166), tests/fixtures/) |
 | T3 — Unified test runner | one command for all suites; fast/slow split; substrate for #163 | **done** ([#167](https://github.com/philipdallen/rubato/issues/167), tools/run_tests.sh) |
-| T4 — Seam S1→P1 | golden vectors feed P1 decoder when it lands | **done as stub contract** ([#168](https://github.com/philipdallen/rubato/issues/168), DECODER swap pin); full verification awaits P1 |
+| T4 — Seam S1→P1 | golden vectors feed P1 decoder when it lands | **done** ([#168](https://github.com/philipdallen/rubato/issues/168) stub contract, [#416](https://github.com/philipdallen/rubato/issues/416) full verification, tools/s1_stream/tests/test_s1_p1_golden_seam.py) |
 | T5 — Chain test | full pipeline per corpus file via #162 + P1 | **done** ([#169](https://github.com/philipdallen/rubato/issues/169), chain-report full registry) |
 | T6 — Committed-mockup guard | load + render the committed `*.mockup.json` artifacts so format drift fails loudly | **done** ([#275](https://github.com/philipdallen/rubato/issues/275), tools/muse_render/tests/test_committed_mockups.py) |
 | A1 — System audit | per-module docs-vs-working-system verification; report + filed findings | [design](design/a1-system-audit.md); Wave 1 split into A1.1 [#278](https://github.com/philipdallen/rubato/issues/278), A1.2 [#279](https://github.com/philipdallen/rubato/issues/279) → [report done](audit/2026-08-26-system-audit-a1-2.md), A1.3 [#280](https://github.com/philipdallen/rubato/issues/280), A1.4 [#281](https://github.com/philipdallen/rubato/issues/281) |

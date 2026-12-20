@@ -1,0 +1,47 @@
+{
+ "compile": {
+  "baroque": {
+   "chord_spread_ms": 16,
+   "tempo_pct": 0.25,
+   "velocity_pct": 0.2
+  },
+  "classical": {
+   "chord_spread_ms": 17,
+   "tempo_pct": 0.35,
+   "velocity_pct": 0.18
+  },
+  "early_romantic": {
+   "chord_spread_ms": 16,
+   "tempo_pct": 0.3,
+   "velocity_pct": 0.16
+  },
+  "romantic": {
+   "chord_spread_ms": 16,
+   "tempo_pct": 0.15,
+   "velocity_pct": 1.45
+  }
+ },
+ "probes": {
+  "baroque": {
+   "chord_spread_max_ioi_pstdev": 0.65,
+   "dynamics_range": 80,
+   "provisional": false,
+   "tempo_bpm_max": 120,
+   "tempo_bpm_min": 88
+  },
+  "classical": {
+   "chord_spread_max_ioi_pstdev": 0.8,
+   "dynamics_range": 100,
+   "provisional": true,
+   "tempo_bpm_max": 135,
+   "tempo_bpm_min": 80
+  },
+  "romantic": {
+   "chord_spread_max_ioi_pstdev": 1.2,
+   "dynamics_range": 120,
+   "provisional": true,
+   "tempo_bpm_max": 150,
+   "tempo_bpm_min": 60
+  }
+ }
+}

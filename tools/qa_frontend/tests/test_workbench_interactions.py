@@ -5,6 +5,7 @@ probe details expand, the refresh hint explains the regeneration step,
 and audio elements are present per work.
 """
 
+import json
 import os
 import sys
 
@@ -93,22 +94,97 @@ def test_budget_detail_expands(server, session):
     assert "budget" in detail.first.inner_text()
 
 
-def test_audio_element_present_per_work(server, session):
-    page = _goto(server, session)
+def _published_manifest(published):
+    """The committed manifest with its `published` list overridden."""
+    path = os.path.join(DOCS, "audio", "manifest.json")
+    with open(path, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    doc["published"] = list(published)
+    return json.dumps(doc)
+
+
+def test_no_dead_audio_players_when_wavs_are_not_published(server, session):
+    """The manifest lists session-local WAVs that Pages does not publish.
+    The page must not request them or render dead <audio> controls: each
+    missing revision shows the existing fallback note instead."""
+    page = session.new_page()
+    wav_requests = []
+    page.on("request", lambda r: wav_requests.append((r.method, r.url))
+            if "/audio/" in r.url and r.url.endswith(".wav") else None)
+    page.goto(server.url + "/workbench/detail.html", wait_until="networkidle")
+    assert page.locator(".card audio").count() == 0, "dead audio player rendered"
+    notes = page.locator(".audio-note")
+    assert notes.count() == 3
+    for i in range(notes.count()):
+        note = notes.nth(i).inner_text()
+        assert "session-local" in note and "generate it locally" in note, note
+    assert wav_requests == [], f"unpublished WAVs were requested: {wav_requests}"
+    page.close()
+
+
+def test_published_wav_that_is_missing_falls_back_to_the_note(server, session):
+    """A WAV marked published is still checked; when it is missing the page
+    shows the fallback note instead of a dead player, and unpublished files
+    get no request at all."""
+    page = session.new_page()
+    requests = []
+
+    def manifest_route(route):
+        route.fulfill(status=200, content_type="application/json",
+                      body=_published_manifest(["bwv227.1.v1.wav"]))
+
+    def audio_route(route):
+        requests.append((route.request.method, route.request.url))
+        route.fulfill(status=404, body="")
+
+    page.route("**/audio/manifest.json", manifest_route)
+    page.route("**/audio/*.wav", audio_route)
+    page.goto(server.url + "/workbench/detail.html", wait_until="networkidle")
+    assert page.locator(".card audio").count() == 0
+    notes = page.locator(".audio-note")
+    assert notes.count() == 3
+    texts = [notes.nth(i).inner_text() for i in range(notes.count())]
+    assert all("session-local" in t and "generate it locally" in t for t in texts), texts
+    assert [(m, u.rsplit("/", 1)[-1]) for m, u in requests] == [
+        ("HEAD", "bwv227.1.v1.wav")
+    ], requests
+    page.close()
+
+
+def test_audio_player_kept_when_the_wav_exists(server, session):
+    """A published WAV that is present keeps its player; unpublished manifest
+    entries still show the fallback note and are never requested."""
+    page = session.new_page()
+    requests = []
+
+    def manifest_route(route):
+        route.fulfill(status=200, content_type="application/json",
+                      body=_published_manifest(["bwv227.1.v1.wav"]))
+
+    def audio_route(route):
+        requests.append((route.request.method, route.request.url))
+        if route.request.method != "HEAD":
+            route.continue_()
+        elif route.request.url.endswith("/audio/bwv227.1.v1.wav"):
+            route.fulfill(status=200, headers={"Content-Type": "audio/wav"}, body="")
+        else:
+            route.fulfill(status=404, body="")
+
+    page.route("**/audio/manifest.json", manifest_route)
+    page.route("**/audio/*.wav", audio_route)
+    page.goto(server.url + "/workbench/detail.html", wait_until="networkidle")
     audios = page.locator(".card audio")
-    assert audios.count() >= 1, "no audio elements"
+    assert audios.count() == 1
     src = audios.first.get_attribute("src")
-    assert "/audio/" in src and src.endswith(".wav")
-
-
-def test_audio_note_empty_until_error(server, session):
-    """The 404-on-audio path shows the render hint only when the file is
-    missing (onerror). When it exists there's no note."""
-    page = _goto(server, session)
-    # rendered file exists in this session
-    note = page.locator(".audio-note").first
-    # element is present; content depends on load success — both are valid
-    assert note.count() == 1
+    assert src.endswith("/audio/bwv227.1.v1.wav"), src
+    notes = page.locator(".audio-note")
+    assert notes.count() == 3
+    texts = [notes.nth(i).inner_text() for i in range(notes.count())]
+    assert sum("session-local" in t for t in texts) == 2, texts
+    assert [(m, u.rsplit("/", 1)[-1]) for m, u in requests] == [
+        ("HEAD", "bwv227.1.v1.wav")
+    ], requests
+    page.close()
 
 
 def test_workbench_interactions_zero_console_errors(server, session):

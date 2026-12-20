@@ -27,6 +27,11 @@ def page(url):
     sess = PageSession()
     pg = sess.new_page()
     pg.goto(url)
+    # index.html builds ul.files from an async fetch of seeds/index.json.
+    # Reading the DOM straight after goto races that fetch — it wins on a
+    # fast dev box and loses on the slower CI runner, which is why this suite
+    # failed only on CI (0 == 13). Wait for the first row before returning.
+    pg.wait_for_selector("ul.files li")
     return sess, pg
 
 
@@ -73,9 +78,7 @@ def test_links_to_detail_route(site):
 def test_every_row_anchor_exists_on_the_detail_page(site):
     """The deep-link contract, executed: each seeded row's anchor must exist
     on the rendered detail page (fetched live, JS included)."""
-    sess = PageSession()
-    pg = sess.new_page()
-    pg.goto(f"{site.url}/index.html")
+    sess, pg = page(f"{site.url}/index.html")
     hrefs = pg.evaluate("""
       [...document.querySelectorAll('ul.files li a')].map(a => a.getAttribute('href'))
     """)

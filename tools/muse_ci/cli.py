@@ -1,7 +1,7 @@
 """P3 conformance CLI.
 
     python3 tools/muse_ci/cli.py verify            # fast registry (the gate)
-    python3 tools/muse_ci/cli.py verify --full     # all 13 corpus works
+    python3 tools/muse_ci/cli.py verify --full     # all 14 corpus works
     python3 tools/muse_ci/cli.py generate --full   # rebuild vectors/ from corpus
     python3 tools/muse_ci/cli.py dump <work-id>    # actual decoded canonical JSON
 
@@ -44,7 +44,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     if args.cmd == "dump":
-        mu = os.path.join(args.vectors, f"{args.work_id}.mu")
+        mu = os.path.join(args.vectors, f"{args.work_id}.ru")
         with open(args.output, "wb") as fh:
             fh.write(decoded_canonical(mu))
         print(f"wrote {args.output}")

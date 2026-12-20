@@ -1,0 +1,110 @@
+# Publishes only the static Coaching workbench and its offline data pack to
+# GitHub Pages: https://philipdallen.github.io/rubato/workbench/coach.html
+# Only main publishes: pushes to other branches and manual dispatches from
+# other refs are skipped. No secret is needed; Pages uses the workflow's OIDC
+# token.
+
+name: pages-workbench
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/workbench/**"
+      - "docs/explorer/img/**"
+      - "docs/audio/manifest.json"
+      - ".github/workflows/pages-workbench.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Stage only the workbench and its data pack
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site/workbench
+          cp -R docs/workbench/. _site/workbench/
+          rm -rf _site/workbench/screenshots
+          mkdir -p _site/explorer
+          cp -R docs/explorer/img _site/explorer/img
+          mkdir -p _site/audio
+          cp docs/audio/manifest.json _site/audio/manifest.json
+          python3 - <<'PY'
+          from pathlib import Path
+
+          root = Path("_site/workbench")
+          gate_path = root / "gate.js"
+          gate = gate_path.read_text(encoding="utf-8")
+          gate_tag = "<script>" + chr(10) + gate + chr(10) + "</script>"
+          for page in sorted(root.glob("*.html")):
+              text = page.read_text(encoding="utf-8")
+              lines = []
+              for line in text.splitlines(keepends=True):
+                  if '<a href="/explorer/">' in line or '<a href="/boardroom/">' in line:
+                      continue
+                  lines.append(line)
+              text = "".join(lines)
+              for name in ("detail.html", "coach.html", "files.html", "terminal.html"):
+                  text = text.replace(f'href="/workbench/{name}"', f'href="{name}"')
+              text = text.replace('href="/index.html"', 'href="../"')
+              text = text.replace("`/explorer/${", "`../explorer/${")
+              text = text.replace("'/audio/", "'../audio/")
+              text = text.replace('"/audio/', '"../audio/')
+              head_extra = '<link rel="icon" href="data:,">'
+              if page.name != "index.html":
+                  head_extra += gate_tag
+              text = text.replace(
+                  '<meta charset="utf-8">',
+                  '<meta charset="utf-8">' + head_extra,
+                  1,
+              )
+              page.write_text(text, encoding="utf-8")
+          gate_path.unlink()
+          PY
+          cat > _site/index.html <<'HTML'
+          <!doctype html>
+          <html lang="en">
+          <head>
+          <meta charset="utf-8">
+          <title>Rubato Coaching workbench</title>
+          <meta http-equiv="refresh" content="0; url=workbench/coach.html">
+          </head>
+          <body>
+          <p><a href="workbench/coach.html">Open the Coaching workbench</a></p>
+          </body>
+          </html>
+          HTML
+          touch _site/.nojekyll
+          find _site -type f | sort
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

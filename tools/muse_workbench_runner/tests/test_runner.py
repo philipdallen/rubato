@@ -132,6 +132,20 @@ def test_all_commands_map_to_repo_tools():
         assert (ROOT / tool).exists(), f"{name}: {tool} missing"
 
 
+def test_rehearse_commands_registered():
+    """#393: the workbench runner exposes muse_rehearse.dry-run/commit so the
+    Rehearse pane can call them via /api/run."""
+    for name in ("muse_rehearse.dry-run", "muse_rehearse.commit"):
+        assert name in COMMANDS, f"{name} absent from COMMANDS"
+        assert COMMANDS[name][0] == "python3", f"{name}: expected python3 argv[0]"
+    assert COMMANDS["muse_rehearse.dry-run"][-1] == "dry-run"
+    assert COMMANDS["muse_rehearse.commit"][-1] == "commit"
+    r = Runner()
+    assert r.error is None
+    assert "muse_rehearse.dry-run" in r.available
+    assert "muse_rehearse.commit" in r.available
+
+
 class TestSameOriginStaticServing:
     """Issue #305: the server can serve docs/ and /api from one origin."""
 
@@ -152,6 +166,24 @@ class TestSameOriginStaticServing:
         for path in ("/api/commands", "/workbench/terminal.html", "/index.html"):
             with urllib.request.urlopen(docs_server + path) as r:
                 assert r.status == 200, path
+
+    def test_coach_page_declares_the_runner_to_the_page(self, docs_server):
+        """The console picks runner mode from a marker in the served HTML —
+        a static host serves the same file unmarked, so no /api probe is
+        needed (and none 404s in the console)."""
+        with urllib.request.urlopen(docs_server + "/workbench/coach.html") as r:
+            served = r.read().decode()
+        assert '<meta name="muse-runner-url" content="">' in served
+        on_disk_head = (ROOT / "docs" / "workbench" / "coach.html").read_text(
+        ).split("</head>", 1)[0]
+        assert '<meta name="muse-runner-url"' not in on_disk_head, (
+            "the marker must come from the runner, not the committed page")
+
+    def test_other_pages_are_served_verbatim(self, docs_server):
+        """Only the console is rewritten; the rest streams byte-for-byte."""
+        with urllib.request.urlopen(docs_server + "/workbench/terminal.html") as r:
+            served = r.read()
+        assert served == (ROOT / "docs" / "workbench" / "terminal.html").read_bytes()
 
     def test_directory_path_serves_index(self, docs_server):
         with urllib.request.urlopen(docs_server + "/explorer/") as r:

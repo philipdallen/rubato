@@ -1,10 +1,43 @@
 # AGENTS.md — Muse
 
-Context and conventions for AI agents (and humans) working in this repository.
 
+## Portfolio front door — read this before you start work
+
+This repository is one part of a wider portfolio. Before you claim or start work
+here, spend five minutes in **`philipdallen/portfolio-ops`** (private), in this order:
+
+1. `HANDOFF.md` — current portfolio state, what is blocked and on whom.
+2. `EXECUTION_PLAN.md` — the week's priorities and the sequencing principles.
+3. `RISK_REGISTER.md` and `AGENTS.md` — open risks, and the rules that apply to you.
+
+Why this is worth five minutes: it is the only place that records **decisions already
+made** and **work already owned by a human**. Skipping it is how a session redoes
+someone else's work, contradicts a recorded decision, or spends its run on something
+a human must do anyway.
+
+**If you are an unattended automation run, skip this step** — the operating contract
+is already inlined at the top of your prompt, and this orientation is for
+human-directed and ad-hoc sessions.
+
+**Do not confuse the two queues.** Work here is claimed and executed locally. Janitorial
+work — lint sweeps, stale references, mechanical hygiene — is deliberately tracked
+privately in `portfolio-ops`, not filed here. If you find mechanical work, do not file
+it publicly; note it in your run output so it can be routed.
+
+## Branches
+
+`main` is the working branch and the GitHub default — every commit lands here, and it is
+the branch visitors and all tooling read. `dev` also exists and is kept level with `main`;
+it is a legacy name, and nothing should be committed to it. If the two ever differ, treat
+`main` as authoritative.
+
+**Edit workflows on `main`.** A `schedule:` trigger fires only from the default branch, so
+a workflow that exists only on `dev` will not run. The sweep and audit workflows check out
+`main` and push there for the same reason — the status snapshot must land where the default
+branch points, or the dashboard reads a stale log.
 ## What this project is
 
-Muse is an **executable music format**. A `.mu` file carries three components:
+Muse is an **executable music format**. A `.ru` file carries three components:
 the **score** (the fixed work — our MusicXML-class encoding, packaged), the
 **prompt** (the interpretive space — what may vary), and the **manifest**
 (plaintext rights). The deterministic player reads the score ("our MIDI
@@ -35,7 +68,7 @@ See [FORMAT_SPEC.md](FORMAT_SPEC.md) for the format design,
 - **No artist lookalikes.** Prompt philosophies reference styles and
   practices, never an artist's identity, without an explicit license in the
   manifest.
-- **Provenance is mandatory.** Every `.mu` records source, license, and AI
+- **Provenance is mandatory.** Every `.ru` records source, license, and AI
   involvement in its plaintext manifest.
 - **Human evaluation is constant.** The founder knows these scores; every
   render is evaluated by ear against them. Metrics support judgment, never
@@ -94,8 +127,13 @@ See [FORMAT_SPEC.md](FORMAT_SPEC.md) for the format design,
 - **The rebase-dedup rule proved itself twice this session** — an S2 codec
   rebase aborted cleanly when a sibling landed first, and seam tests were
   dropped when #165 got claimed by a sibling mid-build.
-- **GITHUB_TOKEN can rotate mid-session** — ALL_REPOs_GH_TOKEN works; pass
-  it via `GH_TOKEN=$ALL_REPOs_GH_TOKEN gh ...` when plain `gh` refuses.
+- **GITHUB_TOKEN can rotate mid-session** - pin `GH_TOKEN` to the live token
+  (`export GH_TOKEN=$GITHUB_TOKEN`), which works whether `GH_TOKEN` is stale or
+  absent. `ALL_REPOs_GH_TOKEN` is not present in every sandbox; do not rely on
+  it. There is no agent-side refresh step: name `$GITHUB_TOKEN` in a new command
+  to get the current value. Long-running processes, and remote URLs with a token
+  embedded, capture the token at start and need a restart / re-point after a
+  rotation. See `portfolio-ops/ACCESS_AND_IDENTITIES.md`.
 
 ## Build / test
 
@@ -113,12 +151,14 @@ Slow-test convention: tests too heavy for the fast tier carry
 deselects them with `-m "not slow"`, `--full` runs them.
 ```
 
-**Gate of record.** Until the GitHub Actions runner issue resolves
-(issue #194), the working gate is the pre-push hook: enable it once per
-checkout with `git config core.hooksPath scripts`, and every push to `dev`
-runs the fast tier and refuses on failure. The workflow files are valid
-YAML and resume as the server-side gate the moment account health
-resolves.
+**Gate of record.** The server-side gate is the conformance workflow
+(`.github/workflows/conformance.yml`), which runs on every push to `main`
+— for example the green run
+<https://github.com/philipdallen/rubato/actions/runs/39075467147> (push to
+`main` @ 8c7be79, 2026-10-17). The pre-push hook is a local fast-fail
+convenience, not the record: enable it once per checkout with
+`git config core.hooksPath scripts`, and it runs the fast tier and refuses
+the push on failure.
 
 ## Seed iteration loop
 
@@ -150,6 +190,28 @@ commit. CI = the conformance workflow (`.github/workflows/conformance.yml`,#163)
 with a manual one-shot re-run for flaky failures (.github/workflows/retry-flaky.yml,
 #293->#300: workflow_dispatch-only with run_id input; docs: docs/ci-retry.md.
 Update this section as tooling lands — do not leave it stale.
+
+## Sample CDN (tools/muse_cdn)
+
+The CC-licensed sample libraries (VSCO 2 CE, Sonatina SSO) are served to
+agents from Cloudflare R2 by the `rubato-samples-cdn` worker
+(<https://rubato-samples-cdn.rubato.workers.dev>). `GET /` serves a small
+browser console for humans (library tree, audio preview); agents use
+`/manifest.json` and `/libs/<lib>/<path>`. Everything is token-gated
+(`CDN_TOKEN`); the worker fails closed without it.
+
+**The live worker deploys itself.** `.github/workflows/deploy-muse-cdn.yml`
+runs on every push to `main` touching `tools/muse_cdn/worker/**`, weekly on a
+schedule as a drift corrector, and on demand via `workflow_dispatch`. It needs
+the repository secret `CLOUDFLARE_API_TOKEN` (Account -> Workers R2 Storage:
+Edit, Workers Scripts: Edit). The deploy is direct Cloudflare REST and
+re-declares the R2 binding every time — a script upload whose metadata omits
+bindings *removes* them (this took the live worker down once, 2026-10-19).
+Never deploy the worker by hand when the workflow can do it; if you must,
+mirror the workflow steps exactly.
+
+License boundary: CC0 / CC-licensed content only. Never upload Spitfire
+libraries — their EULA forbids redistribution. See `tools/muse_cdn/README.md`.
 
 ## Repository layout
 
@@ -184,14 +246,18 @@ tools/muse_compare/   # L3 model A/B comparison rig
 tools/muse_distill/   # L4 mockup → seed revision distiller
 tools/muse_play/      # P2 reference renderer (soundfont tier)
 tools/muse_event/     # E1 execution scaffold (corpus ladder)
-tools/muse_decode/    # P1 reference decoder (.mu → event stream)
-tools/muse_ci/        # P3 conformance suite (.mu golden vectors + decoder gate)
+tools/muse_decode/    # P1 reference decoder (.ru → event stream)
+tools/muse_ci/        # P3 conformance suite (.ru golden vectors + decoder gate)
 tools/muse_audio/     # workbench render bridge (seed revision → WAV + audio manifest)
 tools/muse_probes/    # W-B1 seed-iteration probe engine
 tools/muse_mockup/    # L1 mockup harness
 tools/muse_provider/  # L1.2 pluggable LLM generate interface (Gemini + recorded fixtures)
 tools/muse_generate/  # L1.3 generate → validate → fix loop
+tools/muse_form/      # F1 windowed compressibility/form-curve analyzer
 tools/muse_grow/      # G1 seed growth harness (iteration deltas + trajectory)
+tools/muse_lineage/   # S3.8a chain-walk/verify helper (provenance back-walk)
+tools/muse_rehearse/  # R2 rehearsal directives (natural language → seed revisions)
+tools/muse_study/     # R3 conductor-training study scripts + survival feedback
 tools/muse_chain/     # E2E chain harness (parse → pack → container → decode → verify → render)
 tools/muse_explorer/  # corpus explorer (QA static surface)
 tools/muse_workbench_runner/  # workbench data regeneration (probes/growth artifacts)
@@ -205,3 +271,11 @@ blockers/             # open_/closed_ blocker reports
 bugs/                 # open_/closed_ bug log (defects found in flight; review like blockers)
 tests/                # open_/closed_ test specs (runtime tests live beside the code)
 ```
+
+The `tools/` entries above are product tools. The repo also carries automation
+scripts at the same level — `tools/auditor.py`, `tools/hub_sweep.py`,
+`tools/boardroom_stats.py`, `tools/claim_stale_check.py`, and
+`tools/test_runner_meta.py` / `tools/test_runner_parallel.py` (with their
+`tools/auditor/` and `tools/hub_sweep/` test dirs). These are repo
+infrastructure, not product tools, and are deliberately not listed above.
+

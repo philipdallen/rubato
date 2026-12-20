@@ -47,6 +47,8 @@ SUITES+=("chain_smoke:muse_chain/test_chain_smoke.py")
 SUITES+=("muse_explorer:muse_explorer/tests")
 # Probes (fast tier): seed-iteration probe engine.
 SUITES+=("muse_probes:muse_probes/tests")
+# Study (fast tier): R3 study scripts + seed/render survival feedback (#284, RR2 #381).
+SUITES+=("muse_study:muse_study/tests")
 # Lineage (fast tier): chain-walk/verify helper (S3.8a).
 SUITES+=("muse_lineage:muse_lineage")
 # Generate loop (fast tier): schema, provider, generate, integration.
@@ -77,15 +79,35 @@ SUITES+=("hub_sweep:hub_sweep/tests")
 # Auditor (fast tier): offline drift/health checks. tools/test_runner_meta.py
 # enforces that any test_ file under tools/ is registered here.
 SUITES+=("auditor:auditor/tests")
+# Proof artifact (fast tier, #450): pin the committed Clinton St artifact
+# (manifest fidelity + payload hashes + decoded count); committed files only.
+SUITES+=("proof_artifact:proof_artifact/tests")
 # F1 form curve (fast tier): windowed detector-quantize on corpus file.
 SUITES+=("muse_form:muse_form/tests")
 # Workbench audio bridge (fast tier): stand-in renders + manifest + live-path
 # wiring on recorded fixtures (no network).
 SUITES+=("muse_audio:muse_audio/tests")
+# CDN worker (fast tier, #423): hermetic suite against local wrangler dev +
+# local R2 binding — no CDN_TOKEN, no network. Skips if wrangler is absent.
+SUITES+=("muse_cdn:muse_cdn/tests")
+# R2 rehearsal directives (fast tier, #448): sub-second.
+SUITES+=("muse_rehearse:muse_rehearse/tests")
+# Sample pool (fast tier, #448): needs numpy/scipy (requirements.test.txt).
+SUITES+=("muse_sample:muse_sample/tests")
+# P3 conformance gate of record (fast tier, #448): the 3-work fast registry
+# gate plus its tamper/negative-vector tests — both sub-10s.
+SUITES+=("muse_ci:muse_ci/tests/test_conformance.py")
+SUITES+=("muse_ci_negative:muse_ci/tests/test_negative_vectors.py")
 SLOW_SUITES=(
   "muse_analyze:muse_analyze"
   "muse_chain:muse_chain"
   "qa_frontend:qa_frontend/tests"
+  # P3 store/regeneration fidelity (slow tier, #448): 16s, dominated by the
+  # Beethoven-9 full-corpus regeneration. Its corpus-coverage + pin-drift
+  # assertions currently fail on main — a stale-vector re-pin plus the
+  # corpus/allen registration (see #449/#455), not a registration defect.
+  # Kept off the fast gate (which is the fast registry) until those land.
+  "muse_ci_full:muse_ci/tests/test_conformance_full.py"
 )
 
 MODE=fast
@@ -184,6 +206,10 @@ for s in "${ALL_SUITES[@]}"; do
     printf "PASS  %-16s %4ss    %s\n" "$name" "$dur" "$(tail -1 "$RESULTS_DIR/$idx.out")"
   else
     printf "FAIL  %-16s %4ss    %s\n" "$name" "$dur" "$(tail -1 "$RESULTS_DIR/$idx.out")"
+    # The last line is only the count; pytest's short-summary section names
+    # each failing test (#384). Surface those ids so a CI-only failure can be
+    # triaged from the log without a local reproduction.
+    grep -E '^(FAILED|ERROR) ' "$RESULTS_DIR/$idx.out" | sed 's/^/      /'
     failures=$((failures + 1))
   fi
   idx=$((idx + 1))

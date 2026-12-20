@@ -10,12 +10,40 @@ directive is the lineage root of that rehearsal branch.
 
 ```bash
 python3 tools/muse_rehearse/cli.py dry-run <seed.yaml> "<directive>"
+python3 tools/muse_rehearse/cli.py score-dry-run <seed.yaml> "<directive>"
+python3 tools/muse_rehearse/cli.py render-base <seed.yaml>
+python3 tools/muse_rehearse/cli.py render-dry-run <seed.yaml> "<directive>"
 python3 tools/muse_rehearse/cli.py commit <seed.yaml> <slug> "<directive>"
 ```
 
 - `dry-run` prints the param diff the commit would make — writes
   nothing. The mockup/stand-in is never invoked (seed-to-seed param
   diff, so the loop is fast and deterministic).
+- `score-dry-run` compiles the candidate in memory and probes it against
+  the base seed — budget fit, assertions, coverage, the gate — and
+  prints the base/candidate comparison. This is the score the dry run
+  cannot show (which knobs turned vs did it help). Also writes nothing;
+  the payload is sized to fit the runner's stdout window. It carries a
+  `summary` list too — the change in the conductor's words ("bar 8: the
+  tempo eases and returns"), which is the sentence the coaching console
+  shows above the probe tables.
+- `render-base` renders the selected seed **as it stands**, with no
+  directive compiled — the playback a candidate is heard against. It
+  writes only the content-addressed WAV (`base-<tag>.wav`, same
+  gitignored renders directory under `docs/workbench/data/`, same tier
+  flags as `render-dry-run`) and prints the tier, library, duration,
+  note count and sha256. Registered with the workbench runner as
+  `muse_rehearse.render-base`. The `base-`/`candidate-` filename prefix
+  keeps the two files distinct even when their bytes match.
+- `render-dry-run` compiles the candidate and renders what it sounds
+  like, writing only the content-addressed WAV into the same gitignored
+  renders directory (created on first render, reproducible on demand).
+  `--tier sine` (default) is the sub-second stand-in ear;
+  `--tier samples` renders through the VSCO 2 CE pools (the CDN's
+  highest-quality library; needs `--sample-root` or `RUBATO_SAMPLE_ROOT`,
+  ~2.3 s for a chorale). The filename is tier-qualified, so sine and
+  samples renders never collide. The payload reports the tier and
+  library used.
 - `commit` writes the directive file
   (`seeds/<work>.directives/<slug>.directive.txt`) and the compiled
   revision, stamping `extends: sha256(directive bytes)` +

@@ -32,6 +32,9 @@ SCORE = """<?xml version="1.0" encoding="UTF-8"?>
 
 def test_carrier_maps_cover_every_read_construct():
     assert set(comparison.MUSICXML_CARRIER) == set(coverage.MUSICXML_READ)
+    assert set(comparison.MUSICXML_ATTRIBUTE_CARRIER) == set(
+        coverage.MUSICXML_READ_ATTRIBUTES
+    )
     assert set(comparison.MIDI_CARRIER) == set(coverage.MIDI_READ)
 
 
@@ -45,14 +48,47 @@ def test_clean_musicxml_source_leaves_no_untraced_constructs(tmp_path):
 
 
 def test_read_musicxml_construct_not_carried_is_reported(tmp_path):
-    # <sound> without a tempo attribute is classified read, but only its tempo
-    # attribute is carried into the IR, so it leaves no trace.
-    xml = SCORE.replace("</measure>", '<sound dynamics="80"/></measure>')
+    # <offset> only traces through a direction with a carried mark; a
+    # direction with only words leaves no IR field, so <offset> is untraced.
+    xml = SCORE.replace(
+        "<direction><direction-type><dynamics><f/></dynamics></direction-type></direction>",
+        "<direction><direction-type><words>dolce</words></direction-type>"
+        "<offset>1</offset></direction>",
+    )
     path = tmp_path / "dropped.musicxml"
     path.write_text(xml)
     report = compare_source(str(path))
-    assert "sound" in report["read"]
-    assert report["untraced"] == ["sound"]
+    assert "offset" in report["read"]
+    assert set(report["untraced"]) == {"direction", "direction-type", "offset"}
+
+
+def test_sound_non_tempo_attributes_are_documented_exclusions(tmp_path):
+    xml = SCORE.replace(
+        "</measure>",
+        '<sound dynamics="80"/><sound fine="yes"/><sound dacapo="yes"/></measure>',
+    )
+    path = tmp_path / "excluded.musicxml"
+    path.write_text(xml)
+    report = compare_source(str(path))
+    assert report["attributes"] == [
+        "sound@dacapo",
+        "sound@dynamics",
+        "sound@fine",
+    ]
+    assert report["untraced"] == []
+
+
+def test_unlisted_sound_attribute_is_reported(tmp_path):
+    xml = SCORE.replace(
+        "</measure>", '<sound dynamics="80" mystery="1"/></measure>'
+    )
+    path = tmp_path / "unlisted.musicxml"
+    path.write_text(xml)
+    report = compare_source(str(path))
+    assert report["untraced"] == ["sound@mystery"]
+    assert coverage.audit_source(str(path))["unclassified_attributes"] == [
+        "sound@mystery"
+    ]
 
 
 def test_instrument_name_is_carried_in_standard_and_direct_positions(tmp_path):
@@ -100,6 +136,13 @@ def test_real_corpus_comparison_finds_no_untraced_constructs():
     assert reports
     assert {r["format"] for r in reports} == {"musicxml", "midi"}
     bad = [(r["source"], r["untraced"]) for r in reports if r["untraced"]]
+    # Also confirm the corpus has non-tempo <sound> attributes that the audit
+    # treats as documented exclusions rather than silent drops.
+    audit = {r["source"]: r for r in coverage.audit_corpus(CORPUS_ROOT)}
+    assert audit["beethoven/beethoven-sym5-mov1.xml"]["unclassified_attributes"] == []
+    assert audit["schubert/death-and-the-maiden.mxl"]["unclassified_attributes"] == []
+    assert "sound@dynamics" in audit["beethoven/beethoven-sym5-mov1.xml"]["attributes"]
+    assert "sound@fine" in audit["schubert/death-and-the-maiden.mxl"]["attributes"]
     assert bad == [], f"untraced read constructs: {bad}"
     by_source = {r["source"]: r for r in reports}
     for source in (
@@ -111,3 +154,7 @@ def test_real_corpus_comparison_finds_no_untraced_constructs():
     ):
         assert "instrument-name" in by_source[source]["read"]
         assert by_source[source]["untraced"] == []
+    beethoven5_attrs = set(by_source["beethoven/beethoven-sym5-mov1.xml"]["attributes"])
+    assert {"sound@dynamics", "sound@tempo"} <= beethoven5_attrs
+    schubert_attrs = set(by_source["schubert/death-and-the-maiden.mxl"]["attributes"])
+    assert {"sound@dacapo", "sound@dynamics", "sound@fine"} <= schubert_attrs

@@ -16,8 +16,10 @@ verifies the timing effect against decoded ticks: offsets shift direction
 marks, and backups/forwards move the note and direction timeline. Key-signature
 values (tick, fifths, mode) and meter values (tick, beats, beat-type) are
 compared against the decoded maps for both formats. MusicXML dynamics marks
-(tick, text) are compared against each decoded part's dynamics list. Other
-value-level comparison stays open.
+(tick, text) are compared against each decoded part's dynamics list. Tempo
+values (tick, milli-bpm) are compared against the decoded tempo map in both
+formats, with same-tick MusicXML conflicts resolved first-wins as the parser
+does. Other value-level comparison stays open.
 """
 
 from __future__ import annotations
@@ -575,6 +577,95 @@ def _musicxml_dynamics_mismatches(root, work) -> list:
     return mismatches
 
 
+def _musicxml_tempo_mismatches(root, work) -> list:
+    """Check MusicXML tempo values (tick, milli-bpm) against the IR tempo map."""
+    ppq = work.meta.ppq
+    source_tempo = {}
+
+    def add_tempo(tick, milli_bpm):
+        # Same-tick conflicts resolve first-wins, as _MapsAccumulator does.
+        if tick not in source_tempo:
+            source_tempo[tick] = milli_bpm
+
+    for part_el in _children(root, "part"):
+        divisions = None
+        cursor = 0
+
+        def to_ticks(value):
+            return value * (ppq // divisions)
+
+        def read_sound(snd, tick):
+            tempo = snd.attrib.get("tempo")
+            if tempo:
+                add_tempo(tick, round(float(tempo) * 1000))
+
+        for measure in _children(part_el, "measure"):
+            for el in measure:
+                tag = _local(el.tag)
+                if tag == "attributes":
+                    div_el = _child(el, "divisions")
+                    if div_el is not None and div_el.text:
+                        divisions = int(div_el.text.strip())
+                elif tag == "direction":
+                    tick = cursor
+                    off = _child(el, "offset")
+                    if off is not None and off.text and off.text.strip():
+                        tick += to_ticks(int(off.text.strip()))
+                    for snd in _children(el, "sound"):
+                        read_sound(snd, tick)
+                elif tag == "sound":
+                    read_sound(el, cursor)
+                elif tag == "note":
+                    is_chord = _child(el, "chord") is not None
+                    is_grace = _child(el, "grace") is not None
+                    duration = 0
+                    if not is_grace:
+                        dur = _child(el, "duration")
+                        if dur is not None and dur.text:
+                            duration = to_ticks(int(dur.text.strip()))
+                    if not is_chord:
+                        cursor += duration
+                elif tag == "backup":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor -= to_ticks(int(dur.text.strip()))
+                elif tag == "forward":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor += to_ticks(int(dur.text.strip()))
+    source_marks = sorted(source_tempo.items())
+    decoded_marks = sorted(work.maps.tempo)
+    if source_marks == decoded_marks:
+        return []
+    missing = sorted((Counter(source_marks) - Counter(decoded_marks)).elements())
+    extra = sorted((Counter(decoded_marks) - Counter(source_marks)).elements())
+    return [f"tempo map differs: missing {missing}, extra {extra}"]
+
+
+def _midi_tempo_mismatches(path, work) -> list:
+    """Check MIDI set_tempo values (tick, milli-bpm) against the IR map."""
+    mid = mido.MidiFile(str(path))
+    source_tempo = {}
+    for track in mid.tracks:
+        tick = 0
+        for msg in track:
+            tick += msg.time
+            if msg.type == "set_tempo":
+                milli_bpm = round(60_000_000_000 / msg.tempo)
+                if tick not in source_tempo:
+                    source_tempo[tick] = milli_bpm
+    if 0 not in source_tempo:
+        # The parser inserts the MIDI default 120 bpm at tick 0 with a warning.
+        source_tempo[0] = 120_000
+    source_marks = sorted(source_tempo.items())
+    decoded_marks = sorted(work.maps.tempo)
+    if source_marks == decoded_marks:
+        return []
+    missing = sorted((Counter(source_marks) - Counter(decoded_marks)).elements())
+    extra = sorted((Counter(decoded_marks) - Counter(source_marks)).elements())
+    return [f"tempo map differs: missing {missing}, extra {extra}"]
+
+
 def compare_source(path) -> dict:
     """Compare read source constructs against the decoded IR for one file."""
     audit = coverage.audit_source(path)  # reuse the coverage classifier
@@ -619,15 +710,18 @@ def compare_source(path) -> dict:
             _musicxml_key_mismatches(root, work)
             + _musicxml_meter_mismatches(root, work)
             + _musicxml_dynamics_mismatches(root, work)
+            + _musicxml_tempo_mismatches(root, work)
         )
     else:
         read = set(audit["constructs"]) & coverage.MIDI_READ
         work = load_midi(path)
         features = _midi_features(work)
         timing_mismatches = []
-        value_mismatches = _midi_key_mismatches(
-            path, work
-        ) + _midi_meter_mismatches(path, work)
+        value_mismatches = (
+            _midi_key_mismatches(path, work)
+            + _midi_meter_mismatches(path, work)
+            + _midi_tempo_mismatches(path, work)
+        )
         for tag in read:
             if MIDI_CARRIER.get(tag) not in features:
                 untraced.add(tag)

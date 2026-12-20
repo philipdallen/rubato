@@ -330,6 +330,69 @@ def test_dropped_dynamics_mark_is_reported(tmp_path, monkeypatch):
     ]
 
 
+def test_hairpin_values_match_source(tmp_path):
+    xml = SCORE.replace(
+        "<note>",
+        '<direction><direction-type><wedge type="crescendo"/></direction-type>'
+        "</direction><note>",
+    ).replace(
+        "</measure>",
+        '<direction><direction-type><wedge type="stop"/></direction-type>'
+        "</direction></measure>",
+    )
+    path = tmp_path / "hairpins.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    # The crescendo opens at tick 0; the stop follows the note at tick 4.
+    assert [
+        (h.kind, h.start_tick, h.end_tick) for h in work.parts[0].hairpins
+    ] == [("crescendo", 0, 4)]
+    assert compare_source(str(path))["value_mismatches"] == []
+
+
+def test_wrong_hairpin_end_is_reported(tmp_path, monkeypatch):
+    xml = SCORE.replace(
+        "<note>",
+        '<direction><direction-type><wedge type="diminuendo"/></direction-type>'
+        "</direction><note>",
+    ).replace(
+        "</measure>",
+        '<direction><direction-type><wedge type="stop"/></direction-type>'
+        "</direction></measure>",
+    )
+    path = tmp_path / "wrong-hairpin.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    work.parts[0].hairpins[0].end_tick = 5
+    monkeypatch.setattr(comparison, "load_musicxml", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "P1: hairpins differ: missing [('diminuendo', 0, 4)], "
+        "extra [('diminuendo', 0, 5)]"
+    ]
+
+
+def test_dropped_hairpin_is_reported(tmp_path, monkeypatch):
+    xml = SCORE.replace(
+        "<note>",
+        '<direction><direction-type><wedge type="crescendo"/></direction-type>'
+        "</direction><note>",
+    ).replace(
+        "</measure>",
+        '<direction><direction-type><wedge type="stop"/></direction-type>'
+        "</direction></measure>",
+    )
+    path = tmp_path / "dropped-hairpin.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    work.parts[0].hairpins = []
+    monkeypatch.setattr(comparison, "load_musicxml", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "P1: hairpins differ: missing [('crescendo', 0, 4)], extra []"
+    ]
+
+
 def test_midi_missing_time_signature_uses_default_without_mismatch(tmp_path):
     mid = mido.MidiFile(ticks_per_beat=480)
     track = mido.MidiTrack()

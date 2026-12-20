@@ -16,8 +16,8 @@ verifies the timing effect against decoded ticks: offsets shift direction
 marks, and backups/forwards move the note and direction timeline. Key-signature
 values (tick, fifths, mode) and meter values (tick, beats, beat-type) are
 compared against the decoded maps for both formats. MusicXML dynamics marks
-(tick, text) are compared against each decoded part's dynamics list. Other
-value-level comparison stays open.
+(tick, text) and hairpins (kind, start, end) are compared against each
+decoded part's lists. Other value-level comparison stays open.
 """
 
 from __future__ import annotations
@@ -575,6 +575,85 @@ def _musicxml_dynamics_mismatches(root, work) -> list:
     return mismatches
 
 
+def _musicxml_hairpin_mismatches(root, work) -> list:
+    """Check MusicXML wedge hairpins (kind, start, end) against decoded parts."""
+    ppq = work.meta.ppq
+    decoded_parts = {p.id: p for p in work.parts}
+    mismatches = []
+    for part_el in _children(root, "part"):
+        pid = part_el.attrib.get("id")
+        decoded = decoded_parts.get(pid)
+        if decoded is None:
+            continue
+        divisions = None
+        cursor = 0
+        source_hairpins = []
+        open_wedges = {}
+
+        def to_ticks(value):
+            return value * (ppq // divisions)
+
+        for measure in _children(part_el, "measure"):
+            for el in measure:
+                tag = _local(el.tag)
+                if tag == "attributes":
+                    div_el = _child(el, "divisions")
+                    if div_el is not None and div_el.text:
+                        divisions = int(div_el.text.strip())
+                elif tag == "direction":
+                    tick = cursor
+                    off = _child(el, "offset")
+                    if off is not None and off.text and off.text.strip():
+                        tick += to_ticks(int(off.text.strip()))
+                    for dt in _children(el, "direction-type"):
+                        for sub in dt:
+                            if _local(sub.tag) == "wedge":
+                                wtype = sub.attrib.get("type", "")
+                                number = sub.attrib.get("number", "1")
+                                if wtype in ("crescendo", "diminuendo"):
+                                    open_wedges[number] = (wtype, tick)
+                                elif wtype == "stop":
+                                    opened = open_wedges.pop(number, None)
+                                    if opened is not None:
+                                        kind, start = opened
+                                        source_hairpins.append((kind, start, tick))
+                elif tag == "note":
+                    is_chord = _child(el, "chord") is not None
+                    is_grace = _child(el, "grace") is not None
+                    duration = 0
+                    if not is_grace:
+                        dur = _child(el, "duration")
+                        if dur is not None and dur.text:
+                            duration = to_ticks(int(dur.text.strip()))
+                    if not is_chord:
+                        cursor += duration
+                elif tag == "backup":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor -= to_ticks(int(dur.text.strip()))
+                elif tag == "forward":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor += to_ticks(int(dur.text.strip()))
+        for number, (kind, start) in sorted(open_wedges.items()):
+            source_hairpins.append((kind, start, cursor))
+        source_hairpins.sort()
+        decoded_hairpins = sorted(
+            (h.kind, h.start_tick, h.end_tick) for h in decoded.hairpins
+        )
+        if source_hairpins != decoded_hairpins:
+            missing = sorted(
+                (Counter(source_hairpins) - Counter(decoded_hairpins)).elements()
+            )
+            extra = sorted(
+                (Counter(decoded_hairpins) - Counter(source_hairpins)).elements()
+            )
+            mismatches.append(
+                f"{pid}: hairpins differ: missing {missing}, extra {extra}"
+            )
+    return mismatches
+
+
 def compare_source(path) -> dict:
     """Compare read source constructs against the decoded IR for one file."""
     audit = coverage.audit_source(path)  # reuse the coverage classifier
@@ -619,6 +698,7 @@ def compare_source(path) -> dict:
             _musicxml_key_mismatches(root, work)
             + _musicxml_meter_mismatches(root, work)
             + _musicxml_dynamics_mismatches(root, work)
+            + _musicxml_hairpin_mismatches(root, work)
         )
     else:
         read = set(audit["constructs"]) & coverage.MIDI_READ

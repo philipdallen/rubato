@@ -263,9 +263,10 @@ and grant narratives.
 
 ### B. The interpretation space — MPM is the nearest neighbour
 
-The 2026-08-25 appendix covered EPR *research* (Basis Mixer, VirtuosoNet, S2A,
-Midi-LLM). It did **not** cover the *performance-markup* formats, which are the
-closer relatives for `seed.bin` specifically:
+The 2026-08-25 appendix covered the expressive-performance *research* line
+(Basis Mixer, VirtuosoNet, S2A, Midi-LLM). It did **not** cover the
+*performance-markup* formats, which are the closer relatives for `seed.bin`
+specifically:
 
 - **MPM — Music Performance Markup** (Berndt; MEC 2021/2022; `meico`
   framework; MPM Toolbox). *"A format dedicated to describe and model musical
@@ -282,12 +283,12 @@ The distinction that survives:
 | Approach | Where interpretation lives | Inspectable | Portable | Bounded by author |
 |---|---|---|---|---|
 | MPM / PML | in a *description of a performance* | yes | yes | no — describes, doesn't license |
-| EPR (Basis Mixer, RenderBox, Midi-LLM) | model-internal latent / text prompt | no | no | implicitly, not declared |
+| Basis Mixer, VirtuosoNet, S2A, Midi-LLM | model-internal latent / text prompt | no | no | implicitly, not declared |
 | Constrained decoding | decoder constraints at generation time | partly | no | yes, but code-side |
 | **`seed.bin`** | **authored, bounded, licensed document** | **yes** | **yes** | **yes, by construction** |
 
-MPM/PML describe *what a performance was*; EPR encodes *a model's capability*;
-constrained decoding enforces *at generation time*. None makes the
+MPM/PML describe *what a performance was*; the trained models encode *their
+capability*; constrained decoding enforces *at generation time*. None makes the
 interpretation an **authored, portable, bounded document that constrains a
 space and gates conforming instances**. The expected objection is "this is MPM
 plus a licence"; the table above is the answer, and it should be stated in

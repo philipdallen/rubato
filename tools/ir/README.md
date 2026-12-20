@@ -39,6 +39,27 @@ note.notations      # frozenset: tie_start/stop, slur_start/stop, fermata,
 Unpitched percussion (`<unpitched>`) parses with `pitch=None` plus the
 `unpitched` flag — an event, not a rest (Beethoven 9 carries 835 of them).
 
+## Source-construct coverage (G2 gap)
+
+The E2E chain proves IR → `.ru` → IR losslessness. The launch protocol's G2
+gate asks for a source-level claim: every construct a parser reads
+round-trips, and every construct it ignores is a documented exclusion, not a
+silent drop ([docs/launch-protocol.md](../../docs/launch-protocol.md) §G2 gap).
+
+`muse_ir.coverage` scans a MusicXML or MIDI source for construct names and
+classifies each as read, excluded (grouped by reason), or **unclassified**:
+
+```python
+from muse_ir.coverage import audit_corpus, audit_source
+
+audit_source("corpus/bach/bwv227.1.mxl")   # {format, constructs, unclassified}
+bad = [r for r in audit_corpus() if r["unclassified"]]
+```
+
+The fast suite scans the whole corpus and fails if any tag or MIDI message
+type is neither in the parser read set nor in the exclusion catalogue — so a
+new source construct cannot enter the corpus silently.
+
 ## Fidelity contract
 
 One `<note>` element = one `Note`. Tied notes stay separate (tie start/stop are
@@ -72,6 +93,6 @@ pip install -r tools/ir/requirements.txt
 cd tools/ir && python -m pytest
 ```
 
-107 tests: corpus known-answer conformance (all five works), MusicXML/MIDI
-unit tests, model invariant tests. The full suite runs in ~11 s, Beethoven 9
-included.
+138 tests: corpus known-answer conformance (all five works), source-construct
+coverage, MusicXML/MIDI unit tests, model invariant tests. The full suite
+runs in ~18 s, Beethoven 9 included.

@@ -145,6 +145,12 @@ source-level claim. G2 is met only when the chain diffs decoded output against
 the source for each construct the parser reads, and a construct it does not
 read is a documented, enumerated exclusion — not a silent one.
 
+**First slice in place:** `tools/ir/muse_ir/coverage.py` enumerates the
+constructs in each corpus source and flags any tag or MIDI message type not
+in the parser's read set or its documented exclusion catalogue. The fast
+suite runs the audit over the corpus. The source-vs-decoded comparison itself
+is still open.
+
 ## Current state (2026-11-01)
 
 | Gate | State | Evidence |

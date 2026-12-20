@@ -28,6 +28,7 @@ def page(url):
 
 def test_tree_renders_listing(site):
     sess, pg = page(f"{site.url}/index.html")
+    pg.wait_for_selector("#tree ul")
     uls = pg.evaluate("document.querySelectorAll('ul').length")
     sess.close()
     assert uls > 0

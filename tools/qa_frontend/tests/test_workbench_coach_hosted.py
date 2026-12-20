@@ -184,7 +184,7 @@ def test_static_page_loads_with_no_runner_and_shows_the_score(site, session):
 
 # --- 2. hear the base with no key ---
 
-def test_play_base_renders_sine_audio_in_the_browser(site, session):
+def test_play_base_renders_piano_audio_in_the_browser(site, session):
     o = _open(session, site)
     page = o.page
     page.click("#base-play-btn")
@@ -196,10 +196,76 @@ def test_play_base_renders_sine_audio_in_the_browser(site, session):
     sig = _wav(page, src)
     assert sig["riff"] == "RIFF" and sig["len"] > 100000
     assert sig["rate"] == 44100 and sig["channels"] == 1 and sig["bits"] == 16
-    assert "base" in page.locator("#coach-status").inner_text().lower()
+    status = page.locator("#coach-status").inner_text().lower()
+    assert "base" in status and "piano" in status, status
+    assert page.locator("#listen-tier option[value='sine']").inner_text() == "piano (built in)"
     assert not o.api_requests(), o.api_requests()
     assert not o.errors, o.errors
     o.close()
+
+
+def test_builtin_piano_synth_has_harmonics_decay_and_is_deterministic(site, session):
+    """The hosted synth is not a plain sine: it has harmonics, decays, and
+    produces identical samples on every run (no clock, no random state)."""
+    o = _open(session, site)
+    res = o.page.evaluate("""() => {
+      const seed = { params: { tempo: { min_bpm: 120, max_bpm: 120 }, part_gains: { P1: 1 } } };
+      const work = { ppq: 480, parts: [{ id: 'P1', notes: [{ pitch: 69, onset: 0, duration: 480 }] }] };
+      const a = CoachEngine.renderPiano(seed, work);
+      const b = CoachEngine.renderPiano(seed, work);
+      const sine = CoachEngine.renderSeed(seed, work);
+      let same = a.samples.length === b.samples.length;
+      for (let i = 0; same && i < a.samples.length; i++) {
+        if (a.samples[i] !== b.samples[i]) same = false;
+      }
+      const sr = a.sample_rate;
+      const t0 = Math.trunc(0.08 * sr), win = Math.trunc(0.25 * sr);
+      const mag = (samples, f) => {
+        let re = 0, im = 0;
+        for (let i = 0; i < win; i++) {
+          const w = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (win - 1));
+          const x = samples[t0 + i] / 32768 * w;
+          const ang = 2 * Math.PI * f * i / sr;
+          re += x * Math.cos(ang);
+          im -= x * Math.sin(ang);
+        }
+        return Math.hypot(re, im);
+      };
+      const rms = (samples, s, e) => {
+        let sum = 0;
+        for (let i = s; i < e; i++) {
+          const v = samples[i] / 32768;
+          sum += v * v;
+        }
+        return Math.sqrt(sum / (e - s));
+      };
+      let maxAbs = 0;
+      for (let i = 0; i < a.samples.length; i++) maxAbs = Math.max(maxAbs, Math.abs(a.samples[i]));
+      const h1 = mag(a.samples, 440), h2 = mag(a.samples, 880), h3 = mag(a.samples, 1320);
+      const s1 = mag(sine.samples, 440), s2 = mag(sine.samples, 880);
+      return {
+        same, n: a.samples.length, sineN: sine.samples.length,
+        duration: a.duration_sec, notes: a.notes, maxAbs,
+        h2OverH1: h2 / h1, h3OverH1: h3 / h1, sineH2OverH1: s2 / s1,
+        early: rms(a.samples, Math.trunc(0.02 * sr), Math.trunc(0.12 * sr)),
+        late: rms(a.samples, Math.trunc(0.30 * sr), Math.trunc(0.42 * sr)),
+        start: Math.max(Math.abs(a.samples[0]), Math.abs(a.samples[1])),
+        end: Math.abs(a.samples[a.samples.length - 1]),
+      };
+    }""")
+    o.close()
+    assert res["same"], "renderPiano is not deterministic"
+    assert res["n"] == res["sineN"] >= 44100
+    assert res["duration"] == 1.0 and res["notes"] == 1
+    assert res["maxAbs"] > 1000
+    assert res["h2OverH1"] > 0.12, f"2nd harmonic too weak: {res}"
+    assert res["h3OverH1"] > 0.05, f"3rd harmonic too weak: {res}"
+    assert res["sineH2OverH1"] < 0.02, f"reference sine is not pure: {res}"
+    assert res["early"] > 0.01
+    assert res["late"] < res["early"] * 0.6, f"note does not decay: {res}"
+    assert res["start"] < 100, f"attack begins with a click: {res}"
+    assert res["end"] < 50, f"release ends with a click: {res}"
+    assert not o.errors, o.errors
 
 
 # --- 3. comment by text, get a rendering back ---
@@ -356,6 +422,7 @@ def test_continue_coaching_writes_nothing_and_a_second_comment_renders(site, ses
 # --- 7. the samples tier on a static host ---
 
 def test_samples_tier_on_a_static_host_says_what_it_needs(site, session):
+    """The hosted page only has the built-in piano synth."""
     o = _open(session, site)
     page = o.page
     page.select_option("#listen-tier", "samples")
@@ -365,7 +432,7 @@ def test_samples_tier_on_a_static_host_says_what_it_needs(site, session):
         "document.getElementById('coach-status').textContent.includes('samples tier')",
         timeout=20000)
     status = page.locator("#coach-status").inner_text().lower()
-    assert "sample" in status and "sine" in status, status
+    assert "sample" in status and "piano" in status, status
     assert "not part of this page" in status, status
     assert "runner" not in status and "python" not in status, status
     assert "warn" in (page.locator("#coach-status").get_attribute("class") or "")
@@ -1403,7 +1470,8 @@ def test_coach_render_and_first_audio_stay_within_the_latency_budget(site, sessi
     """Clear limits on the browser-side work that sets the response time.
 
     Limits (headless Chromium against the local static host):
-      * renderSeed median under 200 ms, worst under 300 ms (one 46 s take)
+      * renderPiano (the hosted synth) median under 200 ms, worst under 300 ms
+        (one 46 s take)
       * localScore under 50 ms (compile + two probe passes)
       * Listen click to status under 1000 ms
       * Listen click to first audio under 1500 ms
@@ -1416,7 +1484,7 @@ def test_coach_render_and_first_audio_stay_within_the_latency_budget(site, sessi
       const runs = [];
       for (let i = 0; i < 3; i++) {
         const a = performance.now();
-        CoachEngine.renderSeed(seed, work);
+        CoachEngine.renderPiano(seed, work);
         runs.push(performance.now() - a);
       }
       runs.sort((a, b) => a - b);

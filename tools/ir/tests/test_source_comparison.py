@@ -318,6 +318,127 @@ def test_wrong_dynamics_text_is_reported(tmp_path, monkeypatch):
     ]
 
 
+def test_tempo_values_match_source(tmp_path):
+    xml = SCORE.replace(
+        "<direction><direction-type><dynamics><f/></dynamics></direction-type></direction>",
+        '<direction><direction-type><dynamics><f/></dynamics></direction-type>'
+        '<sound tempo="90"/></direction>',
+    ).replace(
+        "</measure>",
+        "<direction><direction-type><words>rit.</words></direction-type>"
+        '<offset>1</offset><sound tempo="72.5"/></direction></measure>',
+    )
+    path = tmp_path / "tempo.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    # The note ends at tick 4; <offset>1</offset> places the rit. at tick 5.
+    assert sorted(work.maps.tempo) == [(0, 90000), (5, 72500)]
+    assert compare_source(str(path))["value_mismatches"] == []
+
+
+def test_wrong_tempo_value_is_reported(tmp_path, monkeypatch):
+    path = tmp_path / "wrong-tempo.musicxml"
+    path.write_text(SCORE.replace("</measure>", '<sound tempo="90"/></measure>'))
+    work = load_musicxml(str(path))
+    work.maps.tempo = [(4, 80000)]
+    monkeypatch.setattr(comparison, "load_musicxml", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "tempo map differs: missing [(4, 90000)], extra [(4, 80000)]"
+    ]
+
+
+def test_dropped_tempo_mark_is_reported(tmp_path, monkeypatch):
+    path = tmp_path / "dropped-tempo.musicxml"
+    path.write_text(SCORE.replace("</measure>", '<sound tempo="90"/></measure>'))
+    work = load_musicxml(str(path))
+    work.maps.tempo = []
+    monkeypatch.setattr(comparison, "load_musicxml", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "tempo map differs: missing [(4, 90000)], extra []"
+    ]
+
+
+def test_conflicting_tempo_resolves_first_wins(tmp_path, monkeypatch):
+    # Two single-note parts each carry a different tempo at tick 0; the first
+    # part's value wins and the second is warned.
+    xml = SCORE.replace(
+        "<direction><direction-type><dynamics><f/></dynamics></direction-type></direction>",
+        '<direction><direction-type><dynamics><f/></dynamics></direction-type>'
+        '<sound tempo="90"/></direction>',
+    ).replace(
+        "</score-partwise>",
+        "<part id=\"P2\">"
+        "<measure number=\"1\">"
+        "<attributes><divisions>1</divisions></attributes>"
+        '<direction><sound tempo="60"/></direction>'
+        "<note><pitch><step>G</step><octave>4</octave></pitch>"
+        "<duration>4</duration></note>"
+        "</measure>"
+        "</part>"
+        "</score-partwise>",
+    )
+    path = tmp_path / "conflict-tempo.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    assert work.maps.tempo == [(0, 90000)]
+    assert any("conflicting tempo at tick 0" in w for w in work.meta.warnings)
+    assert compare_source(str(path))["value_mismatches"] == []
+    work.maps.tempo = [(0, 60000)]  # as if last-wins
+    monkeypatch.setattr(comparison, "load_musicxml", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "tempo map differs: missing [(0, 90000)], extra [(0, 60000)]"
+    ]
+
+
+def test_midi_tempo_values_match_source(tmp_path):
+    mid = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    mid.tracks.append(track)
+    track.append(mido.MetaMessage("set_tempo", tempo=500000, time=0))
+    track.append(mido.Message("note_on", note=60, velocity=80, time=0))
+    track.append(mido.Message("note_off", note=60, velocity=0, time=480))
+    track.append(mido.MetaMessage("set_tempo", tempo=250000, time=0))
+    path = tmp_path / "tempo.mid"
+    mid.save(str(path))
+    work = load_midi(str(path))
+    assert sorted(work.maps.tempo) == [(0, 120000), (480, 240000)]
+    assert compare_source(str(path))["value_mismatches"] == []
+
+
+def test_midi_wrong_tempo_value_is_reported(tmp_path, monkeypatch):
+    mid = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    mid.tracks.append(track)
+    track.append(mido.MetaMessage("set_tempo", tempo=500000, time=0))
+    track.append(mido.Message("note_on", note=60, velocity=80, time=0))
+    track.append(mido.Message("note_off", note=60, velocity=0, time=480))
+    path = tmp_path / "wrong-tempo.mid"
+    mid.save(str(path))
+    work = load_midi(str(path))
+    work.maps.tempo = [(0, 100000)]
+    monkeypatch.setattr(comparison, "load_midi", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "tempo map differs: missing [(0, 120000)], extra [(0, 100000)]"
+    ]
+
+
+def test_midi_missing_tempo_uses_default_without_mismatch(tmp_path):
+    mid = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    mid.tracks.append(track)
+    track.append(mido.Message("note_on", note=60, velocity=80, time=0))
+    track.append(mido.Message("note_off", note=60, velocity=0, time=480))
+    path = tmp_path / "default-tempo.mid"
+    mid.save(str(path))
+    work = load_midi(str(path))
+    assert work.maps.tempo == [(0, 120000)]
+    assert compare_source(str(path))["value_mismatches"] == []
+
+
 def test_dropped_dynamics_mark_is_reported(tmp_path, monkeypatch):
     path = tmp_path / "dropped-dynamics.musicxml"
     path.write_text(SCORE)
@@ -327,6 +448,69 @@ def test_dropped_dynamics_mark_is_reported(tmp_path, monkeypatch):
     report = compare_source(str(path))
     assert report["value_mismatches"] == [
         "P1: dynamics differ: missing [(0, 'f')], extra []"
+    ]
+
+
+def test_hairpin_values_match_source(tmp_path):
+    xml = SCORE.replace(
+        "<note>",
+        '<direction><direction-type><wedge type="crescendo"/></direction-type>'
+        "</direction><note>",
+    ).replace(
+        "</measure>",
+        '<direction><direction-type><wedge type="stop"/></direction-type>'
+        "</direction></measure>",
+    )
+    path = tmp_path / "hairpins.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    # The crescendo opens at tick 0; the stop follows the note at tick 4.
+    assert [
+        (h.kind, h.start_tick, h.end_tick) for h in work.parts[0].hairpins
+    ] == [("crescendo", 0, 4)]
+    assert compare_source(str(path))["value_mismatches"] == []
+
+
+def test_wrong_hairpin_end_is_reported(tmp_path, monkeypatch):
+    xml = SCORE.replace(
+        "<note>",
+        '<direction><direction-type><wedge type="diminuendo"/></direction-type>'
+        "</direction><note>",
+    ).replace(
+        "</measure>",
+        '<direction><direction-type><wedge type="stop"/></direction-type>'
+        "</direction></measure>",
+    )
+    path = tmp_path / "wrong-hairpin.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    work.parts[0].hairpins[0].end_tick = 5
+    monkeypatch.setattr(comparison, "load_musicxml", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "P1: hairpins differ: missing [('diminuendo', 0, 4)], "
+        "extra [('diminuendo', 0, 5)]"
+    ]
+
+
+def test_dropped_hairpin_is_reported(tmp_path, monkeypatch):
+    xml = SCORE.replace(
+        "<note>",
+        '<direction><direction-type><wedge type="crescendo"/></direction-type>'
+        "</direction><note>",
+    ).replace(
+        "</measure>",
+        '<direction><direction-type><wedge type="stop"/></direction-type>'
+        "</direction></measure>",
+    )
+    path = tmp_path / "dropped-hairpin.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    work.parts[0].hairpins = []
+    monkeypatch.setattr(comparison, "load_musicxml", lambda p: work)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == [
+        "P1: hairpins differ: missing [('crescendo', 0, 4)], extra []"
     ]
 
 

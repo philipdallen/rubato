@@ -16,9 +16,12 @@ verifies the timing effect against decoded ticks: offsets shift direction
 marks, and backups/forwards move the note and direction timeline. Key-signature
 values (tick, fifths, mode) and meter values (tick, beats, beat-type) are
 compared against the decoded maps for both formats. MusicXML dynamics marks
-(tick, text) are compared against each decoded part's dynamics list. Note
-values (onset, pitch, duration, rest flag, voice) are compared against each
-decoded part in both formats. Other value-level comparison stays open.
+(tick, text) and hairpins (kind, start, end) are compared against each
+decoded part's lists. Tempo values (tick, milli-bpm) are compared against the
+decoded tempo map in both formats, with same-tick MusicXML conflicts resolved
+first-wins as the parser does. Note values (onset, pitch, duration, rest flag,
+voice) are compared against each decoded part in both formats. Other
+value-level comparison stays open.
 """
 
 from __future__ import annotations
@@ -584,6 +587,174 @@ def _musicxml_dynamics_mismatches(root, work) -> list:
     return mismatches
 
 
+def _musicxml_hairpin_mismatches(root, work) -> list:
+    """Check MusicXML wedge hairpins (kind, start, end) against decoded parts."""
+    ppq = work.meta.ppq
+    decoded_parts = {p.id: p for p in work.parts}
+    mismatches = []
+    for part_el in _children(root, "part"):
+        pid = part_el.attrib.get("id")
+        decoded = decoded_parts.get(pid)
+        if decoded is None:
+            continue
+        divisions = None
+        cursor = 0
+        source_hairpins = []
+        open_wedges = {}
+
+        def to_ticks(value):
+            return value * (ppq // divisions)
+
+        for measure in _children(part_el, "measure"):
+            for el in measure:
+                tag = _local(el.tag)
+                if tag == "attributes":
+                    div_el = _child(el, "divisions")
+                    if div_el is not None and div_el.text:
+                        divisions = int(div_el.text.strip())
+                elif tag == "direction":
+                    tick = cursor
+                    off = _child(el, "offset")
+                    if off is not None and off.text and off.text.strip():
+                        tick += to_ticks(int(off.text.strip()))
+                    for dt in _children(el, "direction-type"):
+                        for sub in dt:
+                            if _local(sub.tag) == "wedge":
+                                wtype = sub.attrib.get("type", "")
+                                number = sub.attrib.get("number", "1")
+                                if wtype in ("crescendo", "diminuendo"):
+                                    open_wedges[number] = (wtype, tick)
+                                elif wtype == "stop":
+                                    opened = open_wedges.pop(number, None)
+                                    if opened is not None:
+                                        kind, start = opened
+                                        source_hairpins.append((kind, start, tick))
+                elif tag == "note":
+                    is_chord = _child(el, "chord") is not None
+                    is_grace = _child(el, "grace") is not None
+                    duration = 0
+                    if not is_grace:
+                        dur = _child(el, "duration")
+                        if dur is not None and dur.text:
+                            duration = to_ticks(int(dur.text.strip()))
+                    if not is_chord:
+                        cursor += duration
+                elif tag == "backup":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor -= to_ticks(int(dur.text.strip()))
+                elif tag == "forward":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor += to_ticks(int(dur.text.strip()))
+        for number, (kind, start) in sorted(open_wedges.items()):
+            source_hairpins.append((kind, start, cursor))
+        source_hairpins.sort()
+        decoded_hairpins = sorted(
+            (h.kind, h.start_tick, h.end_tick) for h in decoded.hairpins
+        )
+        if source_hairpins != decoded_hairpins:
+            missing = sorted(
+                (Counter(source_hairpins) - Counter(decoded_hairpins)).elements()
+            )
+            extra = sorted(
+                (Counter(decoded_hairpins) - Counter(source_hairpins)).elements()
+            )
+            mismatches.append(
+                f"{pid}: hairpins differ: missing {missing}, extra {extra}"
+            )
+    return mismatches
+
+
+def _musicxml_tempo_mismatches(root, work) -> list:
+    """Check MusicXML tempo values (tick, milli-bpm) against the IR tempo map."""
+    ppq = work.meta.ppq
+    source_tempo = {}
+
+    def add_tempo(tick, milli_bpm):
+        # Same-tick conflicts resolve first-wins, as _MapsAccumulator does.
+        if tick not in source_tempo:
+            source_tempo[tick] = milli_bpm
+
+    for part_el in _children(root, "part"):
+        divisions = None
+        cursor = 0
+
+        def to_ticks(value):
+            return value * (ppq // divisions)
+
+        def read_sound(snd, tick):
+            tempo = snd.attrib.get("tempo")
+            if tempo:
+                add_tempo(tick, round(float(tempo) * 1000))
+
+        for measure in _children(part_el, "measure"):
+            for el in measure:
+                tag = _local(el.tag)
+                if tag == "attributes":
+                    div_el = _child(el, "divisions")
+                    if div_el is not None and div_el.text:
+                        divisions = int(div_el.text.strip())
+                elif tag == "direction":
+                    tick = cursor
+                    off = _child(el, "offset")
+                    if off is not None and off.text and off.text.strip():
+                        tick += to_ticks(int(off.text.strip()))
+                    for snd in _children(el, "sound"):
+                        read_sound(snd, tick)
+                elif tag == "sound":
+                    read_sound(el, cursor)
+                elif tag == "note":
+                    is_chord = _child(el, "chord") is not None
+                    is_grace = _child(el, "grace") is not None
+                    duration = 0
+                    if not is_grace:
+                        dur = _child(el, "duration")
+                        if dur is not None and dur.text:
+                            duration = to_ticks(int(dur.text.strip()))
+                    if not is_chord:
+                        cursor += duration
+                elif tag == "backup":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor -= to_ticks(int(dur.text.strip()))
+                elif tag == "forward":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor += to_ticks(int(dur.text.strip()))
+    source_marks = sorted(source_tempo.items())
+    decoded_marks = sorted(work.maps.tempo)
+    if source_marks == decoded_marks:
+        return []
+    missing = sorted((Counter(source_marks) - Counter(decoded_marks)).elements())
+    extra = sorted((Counter(decoded_marks) - Counter(source_marks)).elements())
+    return [f"tempo map differs: missing {missing}, extra {extra}"]
+
+
+def _midi_tempo_mismatches(path, work) -> list:
+    """Check MIDI set_tempo values (tick, milli-bpm) against the IR map."""
+    mid = mido.MidiFile(str(path))
+    source_tempo = {}
+    for track in mid.tracks:
+        tick = 0
+        for msg in track:
+            tick += msg.time
+            if msg.type == "set_tempo":
+                milli_bpm = round(60_000_000_000 / msg.tempo)
+                if tick not in source_tempo:
+                    source_tempo[tick] = milli_bpm
+    if 0 not in source_tempo:
+        # The parser inserts the MIDI default 120 bpm at tick 0 with a warning.
+        source_tempo[0] = 120_000
+    source_marks = sorted(source_tempo.items())
+    decoded_marks = sorted(work.maps.tempo)
+    if source_marks == decoded_marks:
+        return []
+    missing = sorted((Counter(source_marks) - Counter(decoded_marks)).elements())
+    extra = sorted((Counter(decoded_marks) - Counter(source_marks)).elements())
+    return [f"tempo map differs: missing {missing}, extra {extra}"]
+
+
 def _sorted_note_sample(counter: Counter, limit: int = 5) -> list:
     items = sorted(
         counter.elements(),
@@ -769,6 +940,8 @@ def compare_source(path) -> dict:
             _musicxml_key_mismatches(root, work)
             + _musicxml_meter_mismatches(root, work)
             + _musicxml_dynamics_mismatches(root, work)
+            + _musicxml_hairpin_mismatches(root, work)
+            + _musicxml_tempo_mismatches(root, work)
             + _musicxml_note_mismatches(root, work)
         )
     else:
@@ -779,6 +952,7 @@ def compare_source(path) -> dict:
         value_mismatches = (
             _midi_key_mismatches(path, work)
             + _midi_meter_mismatches(path, work)
+            + _midi_tempo_mismatches(path, work)
             + _midi_note_mismatches(path, work)
         )
         for tag in read:

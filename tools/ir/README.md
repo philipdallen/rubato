@@ -79,14 +79,14 @@ untraced = [r for r in compare_corpus() if r["untraced"]]
 ```
 
 It also checks `<offset>`, `<backup>` and `<forward>` timing effects against
-decoded ticks (`timing_mismatches`), key-signature and meter values against
-the decoded maps (both formats), and MusicXML dynamics marks (tick and text)
-and hairpins (kind, start, end) against each decoded part
+decoded ticks (`timing_mismatches`), key-signature, meter and tempo values
+against the decoded maps (both formats), and MusicXML dynamics marks (tick
+and text) and hairpins (kind, start, end) against each decoded part
 (`value_mismatches`). On the current corpus every read construct leaves a
 trace, every timing effect matches, and every key signature, meter value,
-dynamics mark and hairpin pair matches. `instrument-name` is carried from its
-standard `<score-instrument>` position as well as a direct `<score-part>`
-child.
+tempo value, dynamics mark and hairpin pair matches. `instrument-name` is
+carried from its standard `<score-instrument>` position as well as a direct
+`<score-part>` child.
 
 ## Fidelity contract
 
@@ -121,6 +121,6 @@ pip install -r tools/ir/requirements.txt
 cd tools/ir && python -m pytest
 ```
 
-167 tests: corpus known-answer conformance (all five works), source-construct
+174 tests: corpus known-answer conformance (all five works), source-construct
 coverage and source-vs-decoded comparison, MusicXML/MIDI unit tests, model
 invariant tests. The suite runs in ~25 s, Beethoven 9 included.

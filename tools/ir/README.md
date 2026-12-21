@@ -121,6 +121,6 @@ pip install -r tools/ir/requirements.txt
 cd tools/ir && python -m pytest
 ```
 
-174 tests: corpus known-answer conformance (all five works), source-construct
+180 tests: corpus known-answer conformance (all five works), source-construct
 coverage and source-vs-decoded comparison, MusicXML/MIDI unit tests, model
 invariant tests. The suite runs in ~25 s, Beethoven 9 included.

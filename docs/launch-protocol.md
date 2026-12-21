@@ -229,6 +229,8 @@ across the seven MIDI sources) and one same-tick conflict (Schubert tick
 156240: kept 144000, dropped 120000 milli-bpm, warned); every value and tick
 matches.
 
+**Tenth slice in place:** note values are compared against each decoded part in both formats. `comparison.py` recomputes source notes (onset, pitch, duration, rest flag, voice) for MusicXML (with `<alter>`, `<chord>`, `<grace>`, `<backup>` and `<forward>` timing) and source notes (onset, pitch, duration) for MIDI (same-pitch FIFO pairing), and reports any missing or extra note in `value_mismatches` using a multiset count so a dropped duplicate is still caught. Every note value and tick matches in the corpus.
+
 **Still open for G2:** value-level comparison for the remaining families
 (notes and lyrics); and metronome tempo against `<sound tempo>`. G2 stays
 PARTIAL until the chain diffs decoded output against the source for every

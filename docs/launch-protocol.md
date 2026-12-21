@@ -210,7 +210,16 @@ text as the parser does, and reports any missing or extra mark in
 MusicXML works (Beethoven 5: 431; Beethoven 9: 11,931; Schubert: 1,731) and
 32 distinct text strings; every mark, text and tick matches.
 
-**Eighth slice in place:** tempo values are compared against the decoded
+**Eighth slice in place:** MusicXML hairpin (wedge) values are compared
+against the decoded parts. `comparison.py` recomputes each part's
+`(kind, start_tick, end_tick)` hairpin pairs from `<wedge>` directions with
+`<offset>` shifts, note/backup/forward timing, and the part-end close for an
+unclosed wedge, and reports any missing or extra pair in `value_mismatches`.
+The corpus has 1,454 hairpin pairs across two MusicXML works (Beethoven 9:
+1,013; Schubert: 441), of kinds `crescendo` and `diminuendo`; every kind,
+start and end tick matches.
+
+**Ninth slice in place:** tempo values are compared against the decoded
 tempo map in both formats. `comparison.py` recomputes source
 `(tick, milli-bpm)` marks with `<offset>` and note/backup/forward timing,
 resolving same-tick MusicXML conflicts first-wins as the parser does and
@@ -221,16 +230,16 @@ across the seven MIDI sources) and one same-tick conflict (Schubert tick
 matches.
 
 **Still open for G2:** value-level comparison for the remaining families
-(notes, lyrics and hairpins); and metronome tempo against `<sound tempo>`.
-G2 stays PARTIAL until the chain diffs decoded output against the source for
-every read construct.
+(notes and lyrics); and metronome tempo against `<sound tempo>`. G2 stays
+PARTIAL until the chain diffs decoded output against the source for every
+read construct.
 
 ## Current state (2026-11-01)
 
 | Gate | State | Evidence |
 |---|---|---|
 | G1 spec frozen v1.0 | FAIL | `FORMAT_SPEC.md` is v0; TRL 2 (`status/trl.json`) |
-| G2 source-lossless chain | PARTIAL | chain green (IR-relative); construct-level, timing-effect, key-, meter-, dynamics- and tempo-value source checks in place, other value-level closure open |
+| G2 source-lossless chain | PARTIAL | chain green (IR-relative); construct-level, timing-effect, key-, meter-, dynamics-, hairpin- and tempo-value source checks in place, other value-level closure open |
 | G3 listening rubric | FAIL | no verdict record exists |
 
 ## Open items this protocol leaves to a human

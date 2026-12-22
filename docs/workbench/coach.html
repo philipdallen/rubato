@@ -1108,6 +1108,8 @@ const CoachEngine = (function () {
     for (const n of notes) maxTick = Math.max(maxTick, n.onset + n.duration);
     const maxEnd = ticksToSecSorted(maxTick, sortedTempo, ppq) + 0.5;
     const buf = new Float64Array(Math.trunc(maxEnd * SR));
+    const hSin = new Float64Array(5), hCos = new Float64Array(5);
+    const hStepS = new Float64Array(5), hStepC = new Float64Array(5);
 
     for (const n of notes) {
       const gain = gains[n.part] === undefined ? 1.0 : gains[n.part];
@@ -1127,56 +1129,72 @@ const CoachEngine = (function () {
       if (i0 < 0) { src = -i0; i0 = 0; }
       if (i1 <= i0) continue;
       const jEnd = src + (i1 - i0);
-      for (let h = 0; h < PIANO_HARMONICS.length; h++) {
+      // Five decaying partials, synthesised in one pass over the note so the
+      // buffer is read and written once instead of five times. The decay is
+      // folded into each partial's rotation step (z *= decStep * e^(i*omega)),
+      // which keeps the samples byte-identical to the per-partial loops.
+      for (let h = 0; h < 5; h++) {
         const k = PIANO_HARMONICS[h];
         const omega = 2 * Math.PI * freq * k
           * Math.sqrt(1 + PIANO_INHARMONICITY * k * k) / SR;
-        const stepSin = Math.sin(omega);
-        const stepCos = Math.cos(omega);
-        let sinJ = Math.sin(src * omega);
-        let cosJ = Math.cos(src * omega);
-        let env = amp * PIANO_AMPS[h];
         const decStep = Math.exp(-1.0 / ((tau / PIANO_DECAYS[h]) * SR));
-        let j = src;
-        let i = i0;
-        if (j < attack) {
-          const aEnd = Math.min(jEnd, attack);
-          const aDen = attack > 1 ? attack - 1 : 1;
-          for (; j < aEnd; j++, i++) {
-            const ramp = attack > 1 ? j / aDen : 1;
-            buf[i] += sinJ * env * ramp;
-            const nextSin = sinJ * stepCos + cosJ * stepSin;
-            cosJ = cosJ * stepCos - sinJ * stepSin;
-            sinJ = nextSin;
-            env *= decStep;
-          }
+        const a0 = amp * PIANO_AMPS[h];
+        hSin[h] = a0 * Math.sin(src * omega);
+        hCos[h] = a0 * Math.cos(src * omega);
+        hStepS[h] = decStep * Math.sin(omega);
+        hStepC[h] = decStep * Math.cos(omega);
+      }
+      let s0 = hSin[0], c0 = hCos[0], ss0 = hStepS[0], sc0 = hStepC[0];
+      let s1 = hSin[1], c1 = hCos[1], ss1 = hStepS[1], sc1 = hStepC[1];
+      let s2 = hSin[2], c2 = hCos[2], ss2 = hStepS[2], sc2 = hStepC[2];
+      let s3 = hSin[3], c3 = hCos[3], ss3 = hStepS[3], sc3 = hStepC[3];
+      let s4 = hSin[4], c4 = hCos[4], ss4 = hStepS[4], sc4 = hStepC[4];
+      let j = src;
+      let i = i0;
+      if (j < attack) {
+        const aEnd = Math.min(jEnd, attack);
+        const aDen = attack > 1 ? attack - 1 : 1;
+        for (; j < aEnd; j++, i++) {
+          const ramp = attack > 1 ? j / aDen : 1;
+          buf[i] += (s0 + s1 + s2 + s3 + s4) * ramp;
+          let ns = s0 * sc0 + c0 * ss0; c0 = c0 * sc0 - s0 * ss0; s0 = ns;
+          ns = s1 * sc1 + c1 * ss1; c1 = c1 * sc1 - s1 * ss1; s1 = ns;
+          ns = s2 * sc2 + c2 * ss2; c2 = c2 * sc2 - s2 * ss2; s2 = ns;
+          ns = s3 * sc3 + c3 * ss3; c3 = c3 * sc3 - s3 * ss3; s3 = ns;
+          ns = s4 * sc4 + c4 * ss4; c4 = c4 * sc4 - s4 * ss4; s4 = ns;
         }
-        const bEnd = Math.min(jEnd, releaseStart);
-        if (j < bEnd) {
-          for (; j < bEnd; j++, i++) {
-            buf[i] += sinJ * env;
-            const nextSin = sinJ * stepCos + cosJ * stepSin;
-            cosJ = cosJ * stepCos - sinJ * stepSin;
-            sinJ = nextSin;
-            env *= decStep;
-          }
+      }
+      const bEnd = Math.min(jEnd, releaseStart);
+      if (j < bEnd) {
+        for (; j < bEnd; j++, i++) {
+          buf[i] += s0 + s1 + s2 + s3 + s4;
+          let ns = s0 * sc0 + c0 * ss0; c0 = c0 * sc0 - s0 * ss0; s0 = ns;
+          ns = s1 * sc1 + c1 * ss1; c1 = c1 * sc1 - s1 * ss1; s1 = ns;
+          ns = s2 * sc2 + c2 * ss2; c2 = c2 * sc2 - s2 * ss2; s2 = ns;
+          ns = s3 * sc3 + c3 * ss3; c3 = c3 * sc3 - s3 * ss3; s3 = ns;
+          ns = s4 * sc4 + c4 * ss4; c4 = c4 * sc4 - s4 * ss4; s4 = ns;
         }
-        if (j < jEnd) {
-          const rDen = Math.max(1, jEnd - releaseStart - 1);
-          for (; j < jEnd; j++, i++) {
-            const fade = Math.max(0, 1 - (j - releaseStart) / rDen);
-            buf[i] += sinJ * env * fade;
-            const nextSin = sinJ * stepCos + cosJ * stepSin;
-            cosJ = cosJ * stepCos - sinJ * stepSin;
-            sinJ = nextSin;
-            env *= decStep;
-          }
+      }
+      if (j < jEnd) {
+        const rDen = Math.max(1, jEnd - releaseStart - 1);
+        for (; j < jEnd; j++, i++) {
+          const fade = Math.max(0, 1 - (j - releaseStart) / rDen);
+          buf[i] += (s0 + s1 + s2 + s3 + s4) * fade;
+          let ns = s0 * sc0 + c0 * ss0; c0 = c0 * sc0 - s0 * ss0; s0 = ns;
+          ns = s1 * sc1 + c1 * ss1; c1 = c1 * sc1 - s1 * ss1; s1 = ns;
+          ns = s2 * sc2 + c2 * ss2; c2 = c2 * sc2 - s2 * ss2; s2 = ns;
+          ns = s3 * sc3 + c3 * ss3; c3 = c3 * sc3 - s3 * ss3; s3 = ns;
+          ns = s4 * sc4 + c4 * ss4; c4 = c4 * sc4 - s4 * ss4; s4 = ns;
         }
       }
     }
 
     let peak = 0;
-    for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i]));
+    for (let i = 0; i < buf.length; i++) {
+      const v = buf[i];
+      const a = v < 0 ? -v : v;
+      if (a > peak) peak = a;
+    }
 
     const samples = new Int16Array(buf.length);
     for (let i = 0; i < buf.length; i++) {
@@ -1269,6 +1287,7 @@ const state = {
   rounds: [],           // the session log, in order
   lastRound: null,      // the round Approve/Continue act on
   baseCache: new Map(), // `${seedPath}|${tier}` -> render payload
+  basePending: new Map(), // `${seedPath}|${tier}` -> in-flight base render
   compareEnded: null,   // the active Play both ended handler, if any
   speechSupported: false,
   busy: false,
@@ -2059,6 +2078,25 @@ function localRender(seedObj, tier) {
   }));
 }
 
+// Warm the base take in the background once the page is usable (and after
+// a work or seed change) so the first Play base / Render does not wait for
+// two full syntheses. Silent: no status, no players, no writes.
+function prewarmBase() {
+  if (state.mode !== 'hosted' || state.busy) return;
+  if (!state.seed || !state.seedObj || !state.score) return;
+  const key = `${state.seed.file}|piano`;
+  if (state.baseCache.has(key) || state.basePending.has(key)) return;
+  ensureBase('piano').catch(() => {});
+}
+
+function scheduleBasePrewarm() {
+  if (state.mode !== 'hosted') return;
+  // Let the page settle first: warming immediately would block the first
+  // interaction frame. After this delay the take is ready before a human
+  // has read the page and clicked.
+  setTimeout(prewarmBase, 100);
+}
+
 function sameJSON(a, b) { return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b); }
 
 function localScore(seedObj, text, era) {
@@ -2267,9 +2305,27 @@ async function ensureBase(tier) {
   if (state.baseCache.has(key)) return state.baseCache.get(key);
   if (state.mode === 'hosted') {
     if (!state.score) { setStatus('this work has no offline score pack, so the base cannot be rendered here.', 'warn'); return null; }
-    const base = await localRender(state.seedObj, 'piano');
-    state.baseCache.set(key, base);
-    return base;
+    if (state.basePending.has(key)) return state.basePending.get(key);
+    const workKey = state.workKey;
+    const seedFile = state.seed.file;
+    const seedObj = state.seedObj;
+    const pending = localRender(seedObj, 'piano').then((base) => {
+      if (state.basePending.get(key) === pending) state.basePending.delete(key);
+      if (state.workKey === workKey && state.seed && state.seed.file === seedFile) {
+        state.baseCache.set(key, base);
+      } else {
+        // The work or seed changed while this rendered: drop it, not a leak.
+        try { URL.revokeObjectURL(base.wav); } catch (e) {}
+        const at = state.blobs.indexOf(base.wav);
+        if (at >= 0) state.blobs.splice(at, 1);
+      }
+      return base;
+    }, (err) => {
+      if (state.basePending.get(key) === pending) state.basePending.delete(key);
+      throw err;
+    });
+    state.basePending.set(key, pending);
+    return pending;
   }
   const base = await runJSON('muse_rehearse.render-base', [currentSeedPath(), '--tier', tier], tier);
   if (!base || !base.wav) {
@@ -2445,6 +2501,7 @@ function approveHosted(round, slug) {
   showApprovedDecision(`saved in this browser as ${file}`);
   setStatus(`approved — saved “${round.directive}” and its compiled revision as ${file} in this browser. Nothing was written to the repository; Export session JSON to keep a copy. ${file} is now the seed for the next round.`);
   $('export-btn').focus();
+  scheduleBasePrewarm();
 }
 
 function continueCoaching() {
@@ -2671,6 +2728,7 @@ function wireControls() {
     setStatus(state.seed
       ? `opened ${workKeyOf(file)} — ${state.work.notes} notes, ${state.work.parts} parts. Comment on the seed when you are ready.`
       : `opened ${workKeyOf(file)} — this work has no seed revisions yet, so there is nothing to coach. The score above is still readable.`);
+    scheduleBasePrewarm();
   });
   $('seed-select').addEventListener('change', () => {
     if (state.busy) return;
@@ -2688,6 +2746,7 @@ function wireControls() {
     if (file) {
       setStatus(`seed revision changed to ${file} — the score caption is updated. Play its base or render a new comment.`);
     }
+    scheduleBasePrewarm();
   });
   $('era-select').addEventListener('change', () => {
     if (state.busy) return;
@@ -2832,6 +2891,7 @@ async function init() {
     setStatus(`opened ${workKeyOf(state.work.file)} — ${state.work.notes} notes, ${state.work.parts} parts. `
       + 'Play base to hear the seed, then comment on it. Everything renders in this browser, and Approve saves here.');
   }
+  scheduleBasePrewarm();
 }
 
 init().catch((e) => { setStatus(`the console could not start: ${e && e.message ? e.message : e}`, 'warn'); });

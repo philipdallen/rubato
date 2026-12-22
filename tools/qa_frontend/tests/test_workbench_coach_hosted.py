@@ -1628,3 +1628,38 @@ def test_base_audio_is_prewarmed_and_piano_render_stays_fast(site, session):
         "Render synthesised the base again instead of using the warmed base")
     assert not o.errors, o.errors
     o.close()
+
+
+# --- 27. Play both after Discard then Listen restores the cached base ---
+
+def test_play_both_after_discard_then_listen_uses_cached_base(site, session):
+    """Discard clears both players. Listen then restores the coach audio;
+    the cached base must come back too, so Play both has the full pair
+    instead of claiming there is nothing to compare."""
+    o = _open(session, site)
+    page = o.page
+    page.click("#base-play-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('base ready')",
+        timeout=60000)
+    page.click("#discard-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('discarded')",
+        timeout=10000)
+    page.fill("#directive-input", DIRECTIVE)
+    page.click("#listen-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('render complete')",
+        timeout=120000)
+    page.wait_for_function(
+        "document.getElementById('coach-audio').getAttribute('src')", timeout=20000)
+    page.click("#compare-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('playing base, then coached')",
+        timeout=15000)
+    base_src = page.locator("#base-audio").get_attribute("src")
+    assert base_src and base_src.startswith("blob:"), (
+        f"Play both did not reattach the cached base player: {base_src!r}")
+    assert not o.api_requests(), o.api_requests()
+    assert not o.errors, o.errors
+    o.close()

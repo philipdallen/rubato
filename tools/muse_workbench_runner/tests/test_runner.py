@@ -478,3 +478,13 @@ class TestRunnerTimeout:
         res = r.run("muse_probes.run", ["--help"], timeout=60)
         assert res["rc"] in (0, 1, 2), res
         assert "timeout" not in (res.get("error") or "").lower()
+
+
+def test_muse_play_render_entrypoint_runs_as_script():
+    """The runner invokes tools/muse_play/__main__.py directly; it must import
+    cleanly instead of failing with a relative-import traceback."""
+    r = Runner()
+    res = r.run("muse_play.render", ["--help"], timeout=30)
+    assert res["ok"] is True and res["rc"] == 0, res
+    assert "usage:" in (res.get("stdout") or "").lower(), res
+    assert "ImportError" not in (res.get("stderr") or ""), res

@@ -127,7 +127,7 @@ def test_detail_page_fetches_shared_artifacts_once_and_in_parallel(server, sessi
     spans = page.evaluate("""() => performance.getEntriesByType('resource')
       .filter(r => /\\/data\\//.test(r.name) || /\\/audio\\//.test(r.name))
       .map(r => [r.name.split('/').pop(), r.startTime, r.responseEnd])""")
-    assert len(spans) == 12, f"expected 12 data/audio fetches, got {len(spans)}: {spans}"
+    assert len(spans) == 16, f"expected 16 data/audio fetches, got {len(spans)}: {spans}"
     overlaps = any(a[1] < b[2] and b[1] < a[2]
                    for i, a in enumerate(spans) for b in spans[i + 1:])
     assert overlaps, f"data-pack fetches ran one after another: {spans}"

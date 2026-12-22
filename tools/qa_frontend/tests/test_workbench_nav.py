@@ -157,9 +157,9 @@ def test_jump_links_target_real_revision_blocks(server, session):
     page = session.new_page()
     page.goto(server.url + "/workbench/detail.html", wait_until="networkidle")
     links = page.locator("#jump a[data-rev]")
-    assert links.count() == 4, f"expected 4 revision jump links, got {links.count()}"
+    assert links.count() == 6, f"expected 6 revision jump links, got {links.count()}"
     rows = page.locator("details.wb-rev")
-    assert rows.count() == 4
+    assert rows.count() == 6
     for i in range(links.count()):
         target = links.nth(i).get_attribute("data-rev")
         assert page.locator(f"details.wb-rev#{target}").count() == 1, (

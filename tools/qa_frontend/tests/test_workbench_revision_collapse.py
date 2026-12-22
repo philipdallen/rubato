@@ -1,9 +1,9 @@
 """QA pins for the workbench per-revision collapse UI (issue #303).
 
 The fad374c layout renders each committed seed revision as a
-`details.wb-rev` row:the first is open(base, the three later revisions
-are collapsed to a one-line summary( v2/v3/v4). These tests pin that
-behavior via the qa_frontend harness( slow tier, Playwright against the
+`details.wb-rev` row: the first is open (base), the later revisions are
+collapsed to a one-line summary (v2..v6). These tests pin that
+behavior via the qa_frontend harness (slow tier, Playwright against the
 static docs/ server).
 """
 
@@ -38,17 +38,17 @@ def _goto(server, session):
     return page
 
 
-def test_revision_collapse_mounts_four_rows(server, session):
+def test_revision_collapse_mounts_six_rows(server, session):
     """Each committed seed revision renders as a details.wb-rev element:
-    exactly one is open(base, the other three are collapsed."""
+    exactly one is open (base), the other five are collapsed."""
     page = _goto(server, session)
     rows = page.locator("details.wb-rev")
-    assert rows.count() ==  4, f"expected 4 revision rows, got {rows.count()}"
+    assert rows.count() == 6, f"expected 6 revision rows, got {rows.count()}"
     open_rows = [i for i in range(rows.count()) if rows.nth(i).evaluate("el => el.open")]
     assert len(open_rows) ==  1, f"expected exactly 1 open revision, got {open_rows}"
 
 
-def test_revision_summaries_read_base_v2_v3_v4(server, session):
+def test_revision_summaries_read_base_v2_v3_v4_v5_v6(server, session):
     """Revision labels derive from a .v<digits> suffix( vN, or base
     when no suffix;the first row is the base revision."""
     page = _goto(server, session)
@@ -101,7 +101,7 @@ def test_era_filter_rerender_keeps_roster(server, session):
         page.select_option("#era-select", era)
         page.wait_for_timeout(300)
         rows = page.locator("details.wb-rev")
-        assert rows.count() ==  4, f"roster changed under era={era}: expected 4, got {rows.count()}"
+        assert rows.count() == 6, f"roster changed under era={era}: expected 6, got {rows.count()}"
         open_rows = [i for i in range(rows.count()) if rows.nth(i).evaluate("el => el.open")]
         assert len(open_rows) ==  1 and open_rows[0]==  0, f"under era={era} expected first row open, got {open_rows}"
 

@@ -108,3 +108,22 @@ def test_status_page_zero_console_errors(server, page):
     p.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     p.goto(server.url + "/boardroom/status.html", wait_until="networkidle")
     assert errors == [], errors[:2]
+
+
+def test_committed_stats_match_current_repo_counts():
+    """Freshness tripwire: stats.json must match live suite, test and corpus
+    counts — stale numbers on the boardroom page fail here."""
+    sys.path.insert(0, os.path.join(REPO, "tools"))
+    import boardroom_stats
+
+    committed = json.load(open(STATS))
+    fresh = {
+        "suites": boardroom_stats.suite_counts(),
+        "tests_fast_tier": boardroom_stats.test_count(),
+        "corpus_works": boardroom_stats.corpus_works(),
+    }
+    stale = {k: (committed.get(k), v) for k, v in fresh.items() if committed.get(k) != v}
+    assert not stale, (
+        f"docs/boardroom/data/stats.json is stale {stale} — regenerate with "
+        "python3 tools/boardroom_stats.py"
+    )

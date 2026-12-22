@@ -105,6 +105,15 @@ def generate(explorer_dir=EXPLORER, quick=False):
     return works
 
 
+# Seed revisions whose param_diff compares against a named prior revision.
+# RR1 A/B/C (docs/rr1-seed-coaching-abc.md): v5 is coached from the base
+# seed, v6 builds on v5. Older revisions v2-v4 carry no prior comparison.
+PRIOR_REVISION = {
+    "bwv227.1.v5.seed.yaml": "bwv227.1.seed.yaml",
+    "bwv227.1.v6.seed.yaml": "bwv227.1.v5.seed.yaml",
+}
+
+
 def generate_workbench(workbench_dir=None):
     """Regenerate workbench artifacts: per-seed probe JSON + seed index.
 
@@ -137,7 +146,12 @@ def generate_workbench(workbench_dir=None):
         if not work_rel:
             continue
         work = muse_corpus.load_file(os.path.join(muse_corpus.CORPUS_ROOT, work_rel.replace("corpus/", "")))
-        report = compute_probes(seed, work,
+        prior_fname = PRIOR_REVISION.get(fname)
+        prior = None
+        if prior_fname:
+            prior = load_seed(
+                open(os.path.join(seeds_dir, prior_fname)).read(), fmt="yaml")
+        report = compute_probes(seed, work, prior_seed=prior,
                                 seed_path=os.path.join(seeds_dir, fname))
         probes_name = fname.replace(".seed.yaml", ".probes.json").replace(".yml", ".probes.json")
         with open(os.path.join(seeds_out, probes_name), "w") as fh:

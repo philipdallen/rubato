@@ -147,6 +147,45 @@ def test_drawer_click_succeeds_without_404_or_unreachable(runner_server, session
     assert "rc:" in out, f"no runner rc in output: {out[:200]}"
 
 
+def test_seed_validate_drawer_entry_validates_committed_seed(runner_server, session):
+    """The seedValidate drawer entry must point at the committed corpus path
+    and return the validation OK (rc 0), not a FileNotFound traceback."""
+    page = session.new_page()
+    page.goto(runner_server + "/workbench/terminal.html", wait_until="networkidle")
+    with page.expect_response(lambda r: "/api/run" in r.url, timeout=60000) as resp:
+        page.locator(".drawer button", has_text="seedValidate").first.click()
+    page.wait_for_timeout(200)
+    j = resp.value.json()
+    out = page.inner_text("#out")
+    assert resp.value.status == 200, (resp.value.status, j)
+    assert j.get("ok") is True and j.get("rc") == 0, j
+    assert "Traceback" not in out and "No such file" not in out, out[:400]
+    assert "OK  seed validates against work" in out, out[:400]
+    page.close()
+
+
+@pytest.mark.parametrize("label,needle", [
+    ("diff", "self-test passed"),
+    ("probes", "param_diff"),
+    ("grow", "expansion"),
+])
+def test_drawer_tool_buttons_run_successfully(runner_server, session, label, needle):
+    """Drawer buttons must invoke their tool with valid defaults, not argparse
+    usage errors (HTTP 500). Each runs against the committed seed/work."""
+    page = session.new_page()
+    page.goto(runner_server + "/workbench/terminal.html", wait_until="networkidle")
+    with page.expect_response(lambda r: "/api/run" in r.url, timeout=60000) as resp:
+        page.locator(".drawer button", has_text=label).first.click()
+    page.wait_for_timeout(200)
+    j = resp.value.json()
+    out = page.inner_text("#out")
+    assert resp.value.status == 200, (label, resp.value.status, j)
+    assert j.get("ok") is True and j.get("rc") == 0, (label, j)
+    assert "Traceback" not in out and "usage:" not in out.lower(), out[:400]
+    assert needle in (j.get("stdout") or "").lower(), (label, (j.get("stdout") or "")[:300])
+    page.close()
+
+
 def test_typed_command_runs_through_the_pane(runner_server, session):
     """A typed command goes through the prompt path and returns runner JSON
     (stdout/stderr/rc), not an error banner."""

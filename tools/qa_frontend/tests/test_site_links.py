@@ -157,7 +157,7 @@ def test_nav_survives_era_rerender(server, session):
         page.select_option("#era-select", era)
         page.wait_for_timeout(250)
         assert page.locator("nav.site-nav").count() == before, f"nav lost at {era}"
-        assert page.locator("#jump a[data-rev]").count() == 4, f"jump bar lost at {era}"
+        assert page.locator("#jump a[data-rev]").count() == 6, f"jump bar lost at {era}"
 
 
 # --- #310 item 4: deep links ---
@@ -211,6 +211,23 @@ def test_boardroom_content_page_links_resolve(server, name):
         if target is None or _is_session_audio(target):
             continue
         assert os.path.exists(target), f"{name}: {href} does not resolve"
+
+
+# --- Proof page: missing generated WAV must not 404 on page load ---
+
+def test_proof_page_loads_without_requesting_the_unstaged_wav(server, session):
+    """docs/proof/clinton-st/index.html is a staging page whose WAV is
+    gitignored/generated. Loading it must not fire a 404 for that WAV or log
+    a console error; the player loads only when the file is actually staged."""
+    page = session.new_page()
+    bad, errors = [], []
+    page.on("response", lambda r: bad.append((r.url, r.status)) if r.status >= 400 else None)
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.goto(server.url + "/proof/clinton-st/index.html", wait_until="networkidle")
+    page.wait_for_timeout(300)
+    assert not bad, f"proof page requested missing resources: {bad}"
+    assert not errors, f"proof page console errors: {errors[:2]}"
+    page.close()
 
 
 # --- #310 item 5: files.html nav grid row ---

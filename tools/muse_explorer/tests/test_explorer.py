@@ -54,6 +54,44 @@ def test_workbench_data_carries_the_offline_score_pack(tmp_path):
     assert base["assertions"]["tempo_bounds"]["min_bpm"] == 60
 
 
+def test_committed_workbench_artifacts_match_regeneration(tmp_path):
+    """Freshness tripwire: committed docs/workbench/data/seeds artifacts must
+    match a fresh generation, including RR1 v5/v6 seed copies and probes."""
+    from muse_explorer.generate import generate_workbench
+
+    generate_workbench(str(tmp_path))
+    committed = os.path.join(REPO, "docs", "workbench")
+    generated = []
+    for root, _dirs, names in os.walk(tmp_path):
+        for name in sorted(names):
+            rel = os.path.relpath(os.path.join(root, name), str(tmp_path))
+            generated.append(rel)
+            repo_file = os.path.join(committed, rel)
+            assert os.path.exists(repo_file), (
+                f"committed {rel} missing — regenerate with python3 tools/muse_explorer/generate.py"
+            )
+            assert open(os.path.join(root, name), "rb").read() == open(repo_file, "rb").read(), (
+                f"docs/workbench/{rel} is stale — regenerate with python3 tools/muse_explorer/generate.py"
+            )
+    assert any(r.endswith("bwv227.1.v5.probes.json") for r in generated)
+    assert any(r.endswith("bwv227.1.v6.seed.yaml") for r in generated)
+
+
+def test_rr1_probe_artifacts_keep_prior_param_diff(tmp_path):
+    """RR1 v5/v6 compare against their prior seed (A->B, B->C); a fresh
+    generation must not drop those diffs to no-prior."""
+    from muse_explorer.generate import generate_workbench
+
+    generate_workbench(str(tmp_path))
+    seeds = tmp_path / "data" / "seeds"
+    for name, changed in (("bwv227.1.v5.probes.json", "variation_points"),
+                          ("bwv227.1.v6.probes.json", "params")):
+        probes = json.loads((seeds / name).read_text())["probes"]
+        diff = probes["param_diff"]
+        assert diff["status"] == "compared", (name, diff)
+        assert changed in diff["changes"], (name, diff)
+
+
 def test_works_json_covers_registry(works):
     entries, _ = works
     assert len(entries) == REGISTRY_FILES, "every corpus registry file must appear"

@@ -17,7 +17,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "ir"))
 sys.path.insert(0, os.path.dirname(__file__))
 
 from muse_ir import IRError, load  # noqa: E402
-from .play import PlayError, render_work  # noqa: E402
+# Support both `python -m muse_play` (package) and direct script execution
+# (the workbench runner maps muse_play.render to this file).
+try:
+    from .play import PlayError, render_work  # noqa: E402
+except ImportError:  # pragma: no cover - exercised by the runner entrypoint
+    from play import PlayError, render_work  # noqa: E402
 
 
 def _load_source(source: str):

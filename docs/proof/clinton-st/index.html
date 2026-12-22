@@ -37,8 +37,11 @@
   <p class="sub">Piano-roll score (two parts), rendered from the decoded container.</p>
 
   <h2>Audio</h2>
-  <audio controls src="clinton-st.wav"></audio>
-  <p class="sub">Sine stand-in render (<code>tools/muse_play</code>). The VSCO 2 CE
+  <audio controls preload="none" src="clinton-st.wav"></audio>
+  <p class="sub">Sine stand-in render (<code>tools/muse_play</code>). The WAV is
+     generated, not committed — run <code>python3 artifacts/clinton-st/build.py</code>
+     and copy <code>artifacts/clinton-st/clinton-st.wav</code> beside this page to
+     play it locally; the staged copy is uploaded by <code>stage.sh</code>. The VSCO 2 CE
      sample tier (<code>tools/muse_sample</code>) is the intended take but needs CDN
      read access, which was unavailable when this page was built.</p>
 

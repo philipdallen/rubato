@@ -5,6 +5,16 @@
    "slug": "quieter-bar-8",
    "text": "phrase: quieter at bar 8",
    "lineage": "verified"
+  },
+  {
+   "slug": "rr1-b-coached",
+   "text": "phrase: build toward the cadence, then relax the tempo",
+   "lineage": "verified"
+  },
+  {
+   "slug": "rr1-c-corrected",
+   "text": "rebalance: bring P4 up at bar 5",
+   "lineage": "verified"
   }
  ]
 }

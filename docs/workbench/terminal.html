@@ -103,12 +103,12 @@ const RUNNER_URL = resolveRunnerUrl();
 
 const DRAWER = [
   { name:'analyze', cmd:'muse_analyze.run', args:['--all'] },
-  { name:'render',  cmd:'muse_play.render',  args:[] },
-  { name:'probes',  cmd:'muse_probes.run',   args:[] },
-  { name:'grow',    cmd:'muse_grow.iterate', args:[] },
+  { name:'render',  cmd:'muse_play.render',  args:['corpus/bach/bwv227.1.mxl','-o','docs/audio/bwv227.1.wav'] },
+  { name:'probes',  cmd:'muse_probes.run',   args:['seeds/bwv227.1.seed.yaml'] },
+  { name:'grow',    cmd:'muse_grow.iterate', args:['corpus/bach/bwv227.1.mxl'] },
   { name:'tests',   cmd:'muse_tests.fast',   args:[] },
-  { name:'diff',    cmd:'muse_diff.run',     args:[] },
-  { name:'seedValidate', cmd:'muse_seed.validate', args:['seeds/bwv227.1.seed.yaml','corpus/bwv227.1.mxl'] },
+  { name:'diff',    cmd:'muse_diff.run',     args:['--self-test'] },
+  { name:'seedValidate', cmd:'muse_seed.validate', args:['seeds/bwv227.1.seed.yaml','corpus/bach/bwv227.1.mxl'] },
 ];
 
 async function runCmd(cmd, args=[], env=[], stdin=null) {

@@ -2549,6 +2549,18 @@ function clearSession() {
 
 function playBoth() {
   const b = $('base-audio'), c = $('coach-audio');
+  // Listen leaves a cached base in state but may have no player src (for
+  // example after Discard cleared the players). Reattach it on demand so
+  // Play both has the full pair without making Listen load two WAVs.
+  if (!b.getAttribute('src') && c.getAttribute('src') && state.seed) {
+    const tier = state.mode === 'hosted' ? 'piano' : currentTier();
+    const cachedBase = state.baseCache.get(`${state.seed.file}|${tier}`);
+    if (cachedBase && cachedBase.wav) {
+      $('players').hidden = false;
+      loadAudio('base-audio', cachedBase.wav, false);
+      revokeUnusedBlobs();
+    }
+  }
   if (!b.getAttribute('src') || !c.getAttribute('src')) {
     setStatus('render first — there is no base/coached pair to compare yet.');
     return;

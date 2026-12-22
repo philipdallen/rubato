@@ -231,17 +231,28 @@ matches.
 
 **Tenth slice in place:** note values are compared against each decoded part in both formats. `comparison.py` recomputes source notes (onset, pitch, duration, rest flag, voice) for MusicXML (with `<alter>`, `<chord>`, `<grace>`, `<backup>` and `<forward>` timing) and source notes (onset, pitch, duration) for MIDI (same-pitch FIFO pairing), and reports any missing or extra note in `value_mismatches` using a multiset count so a dropped duplicate is still caught. Every note value and tick matches in the corpus.
 
-**Still open for G2:** value-level comparison for the remaining families
-(notes and lyrics); and metronome tempo against `<sound tempo>`. G2 stays
-PARTIAL until the chain diffs decoded output against the source for every
-read construct.
+**Eleventh slice in place:** MusicXML `<metronome>` tempo marks are compared
+against the authoritative `<sound tempo>` at the same tick. `comparison.py`
+converts each mark to quarter-note milli-bpm with its `<beat-unit>` and
+`<beat-unit-dot>` marks (a dotted half at 60 is 180 quarter-bpm), respects
+`<offset>` and note/backup/forward timing, and logs any disagreement with both
+values in `source_conflicts`. `<sound tempo>` stays authoritative for the
+tempo map, so a conflict warns and does not fail the comparison. The corpus
+has 58 metronome marks across four MusicXML sources and three conflicts
+(Beethoven 9: tick 56712 metronome 116000 vs sound 384000 milli-bpm; tick
+145032 metronome 126000 vs sound 198000 milli-bpm; Schubert: tick 156240
+metronome 120000 vs kept sound 144000 milli-bpm); every other mark matches.
+
+**Still open for G2:** value-level comparison for lyrics. G2 stays PARTIAL
+until the chain diffs decoded output against the source for every read
+construct.
 
 ## Current state (2026-11-01)
 
 | Gate | State | Evidence |
 |---|---|---|
 | G1 spec frozen v1.0 | FAIL | `FORMAT_SPEC.md` is v0; TRL 2 (`status/trl.json`) |
-| G2 source-lossless chain | PARTIAL | chain green (IR-relative); construct-level, timing-effect, key-, meter-, dynamics-, hairpin- and tempo-value source checks in place, other value-level closure open |
+| G2 source-lossless chain | PARTIAL | chain green (IR-relative); construct-level, timing-effect, key-, meter-, dynamics-, hairpin-, tempo- and note-value source checks in place, lyrics value comparison open |
 | G3 listening rubric | FAIL | no verdict record exists |
 
 ## Open items this protocol leaves to a human

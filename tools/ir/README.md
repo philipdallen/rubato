@@ -74,19 +74,23 @@ no carrier (presence-level slices, documented exclusions skipped):
 from muse_ir.comparison import compare_corpus, compare_source
 
 compare_source("corpus/bach/bwv227.1.mxl")  # {format, read, attributes, untraced,
-                                           #  timing_mismatches, value_mismatches}
+                                           #  timing_mismatches, value_mismatches,
+                                           #  source_conflicts}
 untraced = [r for r in compare_corpus() if r["untraced"]]
 ```
 
 It also checks `<offset>`, `<backup>` and `<forward>` timing effects against
 decoded ticks (`timing_mismatches`), key-signature, meter and tempo values
 against the decoded maps (both formats), and MusicXML dynamics marks (tick
-and text) and hairpins (kind, start, end) against each decoded part
-(`value_mismatches`). On the current corpus every read construct leaves a
-trace, every timing effect matches, and every key signature, meter value,
-tempo value, dynamics mark and hairpin pair matches. `instrument-name` is
-carried from its standard `<score-instrument>` position as well as a direct
-`<score-part>` child.
+and text), hairpins (kind, start, end) and note values against each decoded
+part (`value_mismatches`). MusicXML `<metronome>` marks are compared against
+the authoritative `<sound tempo>` after beat-unit and dot conversion;
+disagreements are logged with both values in `source_conflicts` and warned,
+not failed (three such conflicts in Beethoven 9 and Schubert). On the current corpus every
+read construct leaves a trace, every timing effect matches, and every key
+signature, meter value, tempo value, dynamics mark, hairpin pair and note
+matches. `instrument-name` is carried from its standard `<score-instrument>`
+position as well as a direct `<score-part>` child.
 
 ## Fidelity contract
 
@@ -121,6 +125,6 @@ pip install -r tools/ir/requirements.txt
 cd tools/ir && python -m pytest
 ```
 
-180 tests: corpus known-answer conformance (all five works), source-construct
+183 tests: corpus known-answer conformance (all five works), source-construct
 coverage and source-vs-decoded comparison, MusicXML/MIDI unit tests, model
 invariant tests. The suite runs in ~25 s, Beethoven 9 included.

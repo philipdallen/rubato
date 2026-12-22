@@ -1566,3 +1566,65 @@ def test_coach_load_and_seed_switch_do_not_refetch_the_work_pack(site, session):
     assert len(requests) == before, (
         f"switching seed revision refetched: {requests[before:]}")
     ctx.close()
+
+
+# --- 26. base prewarm and the single-pass piano synth ---
+
+def test_base_audio_is_prewarmed_and_piano_render_stays_fast(site, session):
+    """The page warms the base take after load, so the first Play base or
+    Render does not pay for two syntheses; renderPiano stays cheap.
+
+    Guards:
+      * the base cache fills with no click
+      * Play base uses the warmed render (0 extra renderPiano calls)
+      * Render after prewarm synthesises only the coached take (1 call)
+      * renderPiano median <= renderSeed median * 1.6 + 5 ms: dropping the
+        single-pass/folded-decay path (about 2.3x renderSeed before) fails.
+    """
+    o = _open(session, site)
+    page = o.page
+    page.wait_for_function("state.baseCache.size > 0", timeout=30000)
+    res = page.evaluate("""() => {
+      const seed = state.seedObj, work = state.score;
+      const median = (fn) => {
+        const runs = [];
+        for (let i = 0; i < 3; i++) {
+          const a = performance.now();
+          fn();
+          runs.push(performance.now() - a);
+        }
+        runs.sort((a, b) => a - b);
+        return runs[1];
+      };
+      CoachEngine.renderPiano(seed, work);
+      CoachEngine.renderSeed(seed, work);
+      const piano = median(() => CoachEngine.renderPiano(seed, work));
+      const seedMs = median(() => CoachEngine.renderSeed(seed, work));
+      const orig = CoachEngine.renderPiano;
+      window.__pianoCalls = 0;
+      CoachEngine.renderPiano = function (...args) {
+        window.__pianoCalls++;
+        return orig.apply(this, args);
+      };
+      return { piano, seed: seedMs };
+    }""")
+    assert res["piano"] <= res["seed"] * 1.6 + 5, (
+        f"renderPiano {res['piano']:.1f} ms is too slow against renderSeed "
+        f"{res['seed']:.1f} ms (single-pass synth regressed)")
+
+    page.click("#base-play-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('base ready')",
+        timeout=30000)
+    assert page.evaluate("window.__pianoCalls") == 0, (
+        "Play base re-synthesised audio that should already be warmed")
+
+    page.fill("#directive-input", DIRECTIVE)
+    page.click("#render-btn")
+    page.wait_for_function(
+        "document.getElementById('coach-status').textContent.includes('rendering complete')",
+        timeout=120000)
+    assert page.evaluate("window.__pianoCalls") == 1, (
+        "Render synthesised the base again instead of using the warmed base")
+    assert not o.errors, o.errors
+    o.close()

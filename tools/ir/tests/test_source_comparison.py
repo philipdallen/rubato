@@ -393,6 +393,68 @@ def test_conflicting_tempo_resolves_first_wins(tmp_path, monkeypatch):
     ]
 
 
+def test_metronome_tempo_matches_sound_tempo(tmp_path):
+    xml = SCORE.replace(
+        "<direction><direction-type><dynamics><f/></dynamics></direction-type></direction>",
+        "<direction><direction-type><metronome><beat-unit>quarter</beat-unit>"
+        "<per-minute>90</per-minute></metronome></direction-type>"
+        '<sound tempo="90"/></direction>',
+    ).replace(
+        "</measure>",
+        "<direction><direction-type><metronome><beat-unit>half</beat-unit>"
+        "<beat-unit-dot/><per-minute>60</per-minute></metronome>"
+        "</direction-type>"
+        '<sound tempo="180"/></direction></measure>',
+    )
+    path = tmp_path / "metronome.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    # Dotted half at 60 = three quarters per beat -> 180 quarter-bpm.
+    assert sorted(work.maps.tempo) == [(0, 90000), (4, 180000)]
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == []
+    assert report["source_conflicts"] == []
+
+
+def test_metronome_conflict_is_logged_and_keeps_sound_tempo(tmp_path):
+    xml = SCORE.replace(
+        "</measure>",
+        "<direction><direction-type><metronome><beat-unit>quarter</beat-unit>"
+        "<per-minute>116</per-minute></metronome></direction-type>"
+        '<sound tempo="384"/></direction></measure>',
+    )
+    path = tmp_path / "metronome-conflict.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    assert work.maps.tempo == [(4, 384000)]
+    assert any("metronome mark(s) present" in w for w in work.meta.warnings)
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == []
+    assert report["source_conflicts"] == [
+        "P1: metronome tempo conflict at tick 4: metronome quarter=116 "
+        "(116000 milli-bpm), kept <sound tempo> 384000 milli-bpm"
+    ]
+
+
+def test_metronome_without_sound_tempo_is_logged(tmp_path):
+    xml = SCORE.replace(
+        "</measure>",
+        "<direction><direction-type><metronome><beat-unit>quarter</beat-unit>"
+        "<per-minute>100</per-minute></metronome></direction-type>"
+        "</direction></measure>",
+    )
+    path = tmp_path / "metronome-orphan.musicxml"
+    path.write_text(xml)
+    work = load_musicxml(str(path))
+    assert work.maps.tempo == []
+    report = compare_source(str(path))
+    assert report["value_mismatches"] == []
+    assert report["source_conflicts"] == [
+        "P1: metronome tempo conflict at tick 4: metronome quarter=100 "
+        "(100000 milli-bpm), no <sound tempo> at that tick"
+    ]
+
+
 def test_midi_tempo_values_match_source(tmp_path):
     mid = mido.MidiFile(ticks_per_beat=480)
     track = mido.MidiTrack()
@@ -704,6 +766,11 @@ def test_real_corpus_comparison_finds_no_untraced_constructs():
         for r in reports
         if r["value_mismatches"]
     ]
+    conflicts = {
+        r["source"]: r["source_conflicts"]
+        for r in reports
+        if r["source_conflicts"]
+    }
     # Also confirm the corpus has non-tempo <sound> attributes that the audit
     # treats as documented exclusions rather than silent drops.
     audit = {r["source"]: r for r in coverage.audit_corpus(CORPUS_ROOT)}
@@ -714,6 +781,21 @@ def test_real_corpus_comparison_finds_no_untraced_constructs():
     assert bad == [], f"untraced read constructs: {bad}"
     assert timing_bad == [], f"timing mismatches: {timing_bad}"
     assert value_bad == [], f"value mismatches: {value_bad}"
+    # Metronome/<sound tempo> disagreements warn, not fail: both values are
+    # logged as source conflicts (three known conflicts in Beethoven 9 and
+    # Schubert).
+    assert conflicts == {
+        "beethoven/beethoven-sym9.xml": [
+            "P1: metronome tempo conflict at tick 145032: metronome quarter=84 "
+            "(126000 milli-bpm), kept <sound tempo> 198000 milli-bpm",
+            "P1: metronome tempo conflict at tick 56712: metronome quarter=116 "
+            "(116000 milli-bpm), kept <sound tempo> 384000 milli-bpm",
+        ],
+        "schubert/death-and-the-maiden.mxl": [
+            "P1: metronome tempo conflict at tick 156240: metronome quarter=120 "
+            "(120000 milli-bpm), kept <sound tempo> 144000 milli-bpm"
+        ],
+    }
     by_source = {r["source"]: r for r in reports}
     for source in (
         "bach/bwv227.1.mxl",

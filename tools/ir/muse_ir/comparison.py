@@ -19,14 +19,18 @@ compared against the decoded maps for both formats. MusicXML dynamics marks
 (tick, text) and hairpins (kind, start, end) are compared against each
 decoded part's lists. Tempo values (tick, milli-bpm) are compared against the
 decoded tempo map in both formats, with same-tick MusicXML conflicts resolved
-first-wins as the parser does. Note values (onset, pitch, duration, rest flag,
-voice) are compared against each decoded part in both formats. Other
-value-level comparison stays open.
+first-wins as the parser does. MusicXML `<metronome>` marks are compared
+against the authoritative `<sound tempo>` after beat-unit and dot conversion;
+disagreements are logged with both values as source conflicts and warned, not
+failed. Note values (onset, pitch, duration, rest flag, voice) are compared
+against each decoded part in both formats. Other value-level comparison stays
+open.
 """
 
 from __future__ import annotations
 
 from collections import Counter
+from fractions import Fraction
 import glob
 import os
 
@@ -122,6 +126,24 @@ MIDI_CARRIER = {
     "key_signature": "key",
     "program_change": "program",
     "lyrics": "lyrics",
+}
+
+# MusicXML <metronome> beat units -> length in quarter notes. Each
+# <beat-unit-dot> multiplies the length by 3/2.
+_METRONOME_BEAT_UNITS = {
+    "long": Fraction(16),
+    "breve": Fraction(8),
+    "whole": Fraction(4),
+    "half": Fraction(2),
+    "quarter": Fraction(1),
+    "eighth": Fraction(1, 2),
+    "16th": Fraction(1, 4),
+    "32nd": Fraction(1, 8),
+    "64th": Fraction(1, 16),
+    "128th": Fraction(1, 32),
+    "256th": Fraction(1, 64),
+    "512th": Fraction(1, 128),
+    "1024th": Fraction(1, 256),
 }
 
 
@@ -731,6 +753,111 @@ def _musicxml_tempo_mismatches(root, work) -> list:
     return [f"tempo map differs: missing {missing}, extra {extra}"]
 
 
+def _musicxml_metronome_conflicts(root, work) -> list:
+    """Check MusicXML <metronome> tempo marks against <sound tempo>.
+
+    <sound tempo> stays authoritative for the decoded tempo map. Each metronome
+    mark is converted to quarter-note milli-bpm (beat unit times 3/2 per dot)
+    and compared with the first-wins <sound tempo> at the same tick. A
+    disagreement is logged with both values as a source conflict, not a value
+    mismatch.
+    """
+    ppq = work.meta.ppq
+    source_tempo = {}
+    metronome_marks = []
+
+    def add_tempo(tick, milli_bpm):
+        if tick not in source_tempo:
+            source_tempo[tick] = milli_bpm
+
+    for part_el in _children(root, "part"):
+        pid = part_el.attrib.get("id")
+        divisions = None
+        cursor = 0
+
+        def to_ticks(value):
+            return value * (ppq // divisions)
+
+        for measure in _children(part_el, "measure"):
+            for el in measure:
+                tag = _local(el.tag)
+                if tag == "attributes":
+                    div_el = _child(el, "divisions")
+                    if div_el is not None and div_el.text:
+                        divisions = int(div_el.text.strip())
+                elif tag == "direction":
+                    tick = cursor
+                    off = _child(el, "offset")
+                    if off is not None and off.text and off.text.strip():
+                        tick += to_ticks(int(off.text.strip()))
+                    for snd in _children(el, "sound"):
+                        tempo = snd.attrib.get("tempo")
+                        if tempo:
+                            add_tempo(tick, round(float(tempo) * 1000))
+                    for dt in _children(el, "direction-type"):
+                        for sub in dt:
+                            if _local(sub.tag) == "metronome":
+                                beat_unit = _text(sub, "beat-unit")
+                                per_minute = _text(sub, "per-minute")
+                                dots = len(_children(sub, "beat-unit-dot"))
+                                metronome_marks.append(
+                                    (pid, tick, beat_unit, per_minute, dots)
+                                )
+                elif tag == "sound":
+                    tempo = el.attrib.get("tempo")
+                    if tempo:
+                        add_tempo(cursor, round(float(tempo) * 1000))
+                elif tag == "note":
+                    is_chord = _child(el, "chord") is not None
+                    is_grace = _child(el, "grace") is not None
+                    duration = 0
+                    if not is_grace:
+                        dur = _child(el, "duration")
+                        if dur is not None and dur.text:
+                            duration = to_ticks(int(dur.text.strip()))
+                    if not is_chord:
+                        cursor += duration
+                elif tag == "backup":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor -= to_ticks(int(dur.text.strip()))
+                elif tag == "forward":
+                    dur = _child(el, "duration")
+                    if dur is not None and dur.text:
+                        cursor += to_ticks(int(dur.text.strip()))
+
+    conflicts = []
+    for pid, tick, beat_unit, per_minute, dots in metronome_marks:
+        unit = _METRONOME_BEAT_UNITS.get(beat_unit)
+        rate = None
+        if unit is not None and per_minute:
+            try:
+                rate = Fraction(per_minute)
+            except ValueError:
+                rate = None
+        if rate is None:
+            conflicts.append(
+                f"{pid}: metronome tempo conflict at tick {tick}: unreadable "
+                f"beat-unit {beat_unit!r}, per-minute {per_minute!r}"
+            )
+            continue
+        metronome_mb = round(rate * unit * Fraction(3, 2) ** dots * 1000)
+        sound_mb = source_tempo.get(tick)
+        if sound_mb is None:
+            conflicts.append(
+                f"{pid}: metronome tempo conflict at tick {tick}: "
+                f"metronome {beat_unit}={per_minute} ({metronome_mb} milli-bpm), "
+                f"no <sound tempo> at that tick"
+            )
+        elif metronome_mb != sound_mb:
+            conflicts.append(
+                f"{pid}: metronome tempo conflict at tick {tick}: "
+                f"metronome {beat_unit}={per_minute} ({metronome_mb} milli-bpm), "
+                f"kept <sound tempo> {sound_mb} milli-bpm"
+            )
+    return sorted(conflicts)
+
+
 def _midi_tempo_mismatches(path, work) -> list:
     """Check MIDI set_tempo values (tick, milli-bpm) against the IR map."""
     mid = mido.MidiFile(str(path))
@@ -944,6 +1071,7 @@ def compare_source(path) -> dict:
             + _musicxml_tempo_mismatches(root, work)
             + _musicxml_note_mismatches(root, work)
         )
+        source_conflicts = _musicxml_metronome_conflicts(root, work)
     else:
         read = set(audit["constructs"]) & coverage.MIDI_READ
         work = load_midi(path)
@@ -955,6 +1083,7 @@ def compare_source(path) -> dict:
             + _midi_tempo_mismatches(path, work)
             + _midi_note_mismatches(path, work)
         )
+        source_conflicts = []
         for tag in read:
             if MIDI_CARRIER.get(tag) not in features:
                 untraced.add(tag)
@@ -965,6 +1094,7 @@ def compare_source(path) -> dict:
         "untraced": sorted(untraced),
         "timing_mismatches": timing_mismatches,
         "value_mismatches": value_mismatches,
+        "source_conflicts": source_conflicts,
     }
 
 

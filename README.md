@@ -1,5 +1,10 @@
 # Rubato
 
+> A music technology system / voice-conducting console built on the same controls — scope before work, claims, gates, and append-only records.
+
+_Context: a music technology system / voice-conducting console in Phil Allen's AI-first program — see the [profile evidence index](https://github.com/philipdallen/philipdallen); sibling research [ephapse](https://github.com/philipdallen/ephapse)._
+
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 > **Start here.** New to the repo? Read this file, then

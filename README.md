@@ -1,5 +1,8 @@
 # Rubato
 
+> An executable, AI-native music format built on the same controls — scope before work, claims, gates, and append-only records.
+
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 > **Start here.** New to the repo? Read this file, then

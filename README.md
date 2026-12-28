@@ -1,8 +1,8 @@
 # Rubato
 
-> An executable, AI-native music format built on the same controls — scope before work, claims, gates, and append-only records.
+> A music technology system / voice-conducting console built on the same controls — scope before work, claims, gates, and append-only records.
 
-_Context: an AI-native music format in Phil Allen's AI-first program — see the [profile evidence index](https://github.com/philipdallen/philipdallen); sibling research [ephapse](https://github.com/philipdallen/ephapse)._
+_Context: a music technology system / voice-conducting console in Phil Allen's AI-first program — see the [profile evidence index](https://github.com/philipdallen/philipdallen); sibling research [ephapse](https://github.com/philipdallen/ephapse)._
 
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
